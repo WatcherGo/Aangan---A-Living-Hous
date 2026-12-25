@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createPetRouter } from './server/petRoutes.ts';
+import { createSarvamRouter } from './server/sarvamRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +15,7 @@ async function startServer() {
 
   app.use(express.json({ limit: '5mb' }));
   app.use('/api/pet', createPetRouter());
+  app.use('/api/sarvam', createSarvamRouter());
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -36,11 +38,11 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`PixelPet server listening on http://0.0.0.0:${port}`);
+    console.log(`Aangan server listening on http://0.0.0.0:${port}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start PixelPet server:', err);
+  console.error('Failed to start Aangan server:', err);
   process.exit(1);
 });

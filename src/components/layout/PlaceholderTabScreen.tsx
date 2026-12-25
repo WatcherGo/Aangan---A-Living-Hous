@@ -1,27 +1,19 @@
 import React from 'react';
 import { BottomNavTab } from '../../types/navigation';
-import {
-  PixelBuildNavIcon,
-  PixelChatNavIcon,
-} from '../pixel/PixelIcons';
+import { PixelBuildNavIcon } from '../pixel/PixelIcons';
 
 interface PlaceholderTabScreenProps {
-  tab: Extract<BottomNavTab, 'chat' | 'build'>;
+  tab: Extract<BottomNavTab, 'build'>;
 }
 
 const TAB_COPY: Record<
-  Extract<BottomNavTab, 'chat' | 'build'>,
+  Extract<BottomNavTab, 'build'>,
   {
     title: string;
     description: string;
     Icon: React.FC<{ className?: string }>;
   }
 > = {
-  chat: {
-    title: 'CHAT',
-    description: 'Family voice and text messages will appear here.',
-    Icon: PixelChatNavIcon,
-  },
   build: {
     title: 'BUILD',
     description: 'Shared house layout and room builder tools will appear here.',

@@ -772,5 +772,35 @@ export const PixelChevronRightIcon: React.FC<IconProps> = ({ className = 'w-4 h-
   </svg>
 );
 
+export const PixelMicIcon: React.FC<IconProps> = ({ className = 'w-5 h-5' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    <rect x="6" y="2" width="4" height="6" />
+    <rect x="4" y="6" width="1" height="3" />
+    <rect x="11" y="6" width="1" height="3" />
+    <rect x="5" y="9" width="6" height="1" />
+    <rect x="7" y="10" width="2" height="3" />
+    <rect x="5" y="13" width="6" height="1" />
+  </svg>
+);
 
-
+export const PixelSendIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 12 12"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    <rect x="1" y="2" width="4" height="2" />
+    <rect x="2" y="4" width="6" height="1" />
+    <rect x="4" y="5" width="7" height="2" />
+    <rect x="2" y="7" width="6" height="1" />
+    <rect x="1" y="8" width="4" height="2" />
+  </svg>
+);

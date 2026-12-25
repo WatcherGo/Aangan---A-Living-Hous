@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
 import { VideoCaptureScreen } from './components/create/VideoCaptureScreen';
+import { ChatScreen } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
 import { HomeLandingScreen } from './components/home/HomeLandingScreen';
 import { PixelBottomNavbar } from './components/layout/PixelBottomNavbar';
@@ -186,6 +187,14 @@ export default function App() {
             <main className="flex-1 min-h-0 flex flex-col">
               {activeNavTab === 'home' ? (
                 <HomeLandingScreen onOpenFamily={() => handleSelectNavTab('family')} />
+              ) : activeNavTab === 'chat' ? (
+                <ChatScreen
+                  members={SAMPLE_FAMILY_MEMBERS}
+                  onVisitMemberRoom={(member) => {
+                    setActiveNavTab('family');
+                    setSelectedMember(member);
+                  }}
+                />
               ) : activeNavTab === 'family' ? (
                 <FamilyListScreen
                   members={SAMPLE_FAMILY_MEMBERS}

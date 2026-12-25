@@ -29,21 +29,22 @@ Instead of another reminder card or linear feed, **Aangan** brings the whole fam
   - Native Three.js cutaway corner room rendered with `2048x2048` soft shadows and crisp `NearestFilter` procedural surface textures (fur, wood grain, wall plaster, woven fabric, terracotta, foliage).
   - Rich micro-voxel interior: corner molding, window with latch, curtains, sill mug, 3D outdoor sky (drifting clouds, moon/stars, rain weather cycle), clickable lamp, bookshelves, poster, bowls, and squishable bed cushion.
   - Interactive raycasting on room props (`lamp`, `plant`, `window`, `floor`, character) paired with procedural Web Audio API sound effects (`src/utils/retroAudio.ts`).
-- **4-Tab Retro Navigation & Family Rooms (`src/components/layout/`, `src/components/family/`)**:
+- **4-Tab Retro Navigation, Family Rooms & Live Sarvam Chat (`src/components/layout/`, `src/components/family/`, `src/components/chat/`)**:
   - Fixed bottom 4-tab bar (`Home`, `Chat`, `Build`, `Family`) with active tab highlighting and safe-area spacing so content is never covered.
-  - `Family` screen listing family members (`Amma`, `Appa`, `Aarav`, `Diya`, `Dadi`) with relation labels; tapping any member opens their personal 3D room with their name header and back navigation.
+  - `Home` displays the **Aangan** shared family house landing screen; `Family` opens personal 3D rooms for `Amma`, `Appa`, `Aarav`, `Diya`, and `Dadi`.
+  - `Chat` provides live multilingual family voice and text messaging powered by **Sarvam AI** (`Saaras` speech-to-text, `Mayura` translation, and `Bulbul` voice synthesis) across 11 Indian languages.
 - **64x64 Client-Side Sprite Generator (`src/utils/`, `src/components/create/`)**:
   - Multi-angle photo upload and downscaling (`<= 384x384`) paired with an in-browser `64x64` quantized sprite generator (`1px` ink outline, 12-shade palette, 2x2 Bayer dithering) persisted locally in IndexedDB (`src/services/storage.ts`).
 - **Backend Server (`server.ts`, `server/`)**:
-  - Express + Vite middleware server ready to host secure server-side `/api/*` proxy routes without exposing keys to the browser.
+  - Express + Vite middleware server hosting secure server-side `/api/sarvam/*` and `/api/pet/*` proxy routes without exposing keys to the browser.
 
-### Planned Sarvam AI Integration
-| Capability | Sarvam Component | Role in Aangan |
+### Sarvam AI Integration
+| Capability | Sarvam Component | Status & Role in Aangan |
 | :--- | :--- | :--- |
-| Multilingual Speech-to-Text | **Saaras** | Transcribes natural voice notes in Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, and English. |
-| Cross-Generational Translation | **Mayura / Sarvam Translate** | Translates messages and room notes into each family member's preferred language without losing warmth or context. |
-| In-Room Voice Playback | **Bulbul** | Speaks translated messages aloud inside the recipient's 3D room so elders can listen effortlessly without typing. |
-| House Activity & Call Bridge | **Sarvam 105B** | Turns real room activity (new gifts placed, waiting voice notes, days since last talk) into brief, natural in-room prompts leading to a 1-tap call. |
+| Multilingual Speech-to-Text | **Saaras (`saaras:v4`)** | **Live (`POST /api/sarvam/transcribe`):** Transcribes browser voice recordings across Indian languages into the family chat composer. |
+| Cross-Generational Translation | **Mayura (`mayura:v1`)** | **Live (`POST /api/sarvam/translate-and-speak`):** Translates family messages into the recipient's selected Indian language. |
+| Natural Voice Playback | **Bulbul (`bulbul:v3`)** | **Live (`POST /api/sarvam/translate-and-speak`):** Synthesizes spoken audio in the target Indian language for one-tap playback inside `Chat`. |
+| House Activity & Call Bridge | **Sarvam 105B** | **Planned (Day 2-3):** Summarizes real room activity and gifts into brief in-room prompts that lead to a 1-tap call. |
 
 ### Project Structure
 ```text
