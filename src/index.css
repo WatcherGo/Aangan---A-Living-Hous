@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --px-ink: #1d1b18;
+    --px-ink-muted: #575045;
+    --px-canvas: #eae4d3;
+    --px-shell: #f6f2e8;
+    --px-shell-shade: #d5cdba;
+    --px-bezel: #36332d;
+    --px-lcd-bg: #d4deb3;
+    --px-lcd-ink: #1e2819;
+    --px-cta: #b93524;
+    --px-cta-hover: #9f2a1b;
+    --px-cta-lip: #701c11;
+    --px-disabled-bg: #d5cdba;
+    --px-disabled-ink: #6b6356;
+  }
+
+  * {
+    border-radius: 0px;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--px-canvas);
+    color: var(--px-ink);
+    font-family: 'VT323', monospace;
+    -webkit-font-smoothing: none;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  img,
+  canvas,
+  svg {
+    image-rendering: pixelated;
+  }
+}
+
+.font-pixel-display {
+  font-family: 'Press Start 2P', monospace;
+}
+
+.font-pixel-body {
+  font-family: 'VT323', monospace;
+}
+
+.pixel-box {
+  border: 2px solid var(--px-ink);
+  box-shadow: 2px 2px 0px 0px var(--px-ink);
+}
+
+.pixel-btn-primary {
+  background-color: var(--px-cta);
+  color: #ffffff;
+  border: 2px solid var(--px-ink);
+  box-shadow:
+    inset 0px -3px 0px 0px var(--px-cta-lip),
+    2px 2px 0px 0px var(--px-ink);
+  transition: transform 60ms steps(2), background-color 60ms steps(2);
+}
+
+.pixel-btn-primary:hover:not(:disabled) {
+  background-color: var(--px-cta-hover);
+}
+
+.pixel-btn-primary:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: inset 0px -1px 0px 0px var(--px-cta-lip);
+}
+
+.pixel-btn-primary:disabled {
+  background-color: var(--px-disabled-bg);
+  color: var(--px-disabled-ink);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.pixel-btn-surface {
+  background-color: var(--px-shell);
+  color: var(--px-ink);
+  border: 2px solid var(--px-ink);
+  box-shadow: 2px 2px 0px 0px var(--px-ink);
+  transition: transform 60ms steps(2), background-color 60ms steps(2);
+}
+
+.pixel-btn-surface:hover:not(:disabled) {
+  background-color: #ffffff;
+}
+
+.pixel-btn-surface:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+
+.pixel-btn-surface:disabled {
+  background-color: var(--px-disabled-bg);
+  color: var(--px-disabled-ink);
+  border-color: var(--px-disabled-ink);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.pixel-img {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  background: #ffffff;
+  border: 2px solid var(--px-ink);
+  outline: none;
+}
+
+.pixel-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 22px;
+  background: var(--px-cta);
+  border: 2px solid var(--px-ink);
+  cursor: pointer;
+}
+
+.pixel-slider::-moz-range-thumb {
+  width: 16px;
+  height: 22px;
+  border-radius: 0px;
+  background: var(--px-cta);
+  border: 2px solid var(--px-ink);
+  cursor: pointer;
+}
+
