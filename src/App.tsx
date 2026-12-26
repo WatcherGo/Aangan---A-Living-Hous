@@ -3,14 +3,18 @@ import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
 import { VideoCaptureScreen } from './components/create/VideoCaptureScreen';
 import { ChatScreen } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
-import { HomeLandingScreen } from './components/home/HomeLandingScreen';
 import { PixelBottomNavbar } from './components/layout/PixelBottomNavbar';
 import { PixelHeader } from './components/layout/PixelHeader';
 import { PlaceholderTabScreen } from './components/layout/PlaceholderTabScreen';
-import { SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
+import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { SettingsModal } from './components/stubs/SettingsModal';
 import { clearAllPets, getSavedPets, savePet } from './services/storage';
-import { FamilyMember, SAMPLE_FAMILY_MEMBERS } from './types/family';
+import {
+  DEFAULT_PET_MEMBER,
+  FamilyMember,
+  LIVING_ROOM_ID,
+  SAMPLE_FAMILY_MEMBERS,
+} from './types/family';
 import { BottomNavTab } from './types/navigation';
 import { EphemeralVideoClip, PetPhoto, PhotoAngle, SavedPet } from './types/pet';
 
@@ -26,6 +30,8 @@ const NAV_TITLES: Record<BottomNavTab, string> = {
 export default function App() {
   const [activeNavTab, setActiveNavTab] = useState<BottomNavTab>('home');
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string>(LIVING_ROOM_ID);
+  const [chatMemberId, setChatMemberId] = useState<string | null>(null);
   const [createScreen, setCreateScreen] = useState<CreateSubScreen>('none');
   const [savedPets, setSavedPets] = useState<SavedPet[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -62,6 +68,9 @@ export default function App() {
   }, [videoClip]);
 
   const activePet = savedPets.length > 0 ? savedPets[0] : null;
+  const petMember: FamilyMember = activePet
+    ? { ...DEFAULT_PET_MEMBER, name: activePet.name }
+    : DEFAULT_PET_MEMBER;
 
   const handleSetPhoto = (angle: PhotoAngle, photo: PetPhoto) => {
     setDraftPhotos((prev) => ({ ...prev, [angle]: photo }));
@@ -101,9 +110,8 @@ export default function App() {
     handleClearVideoClip();
     setCreateScreen('none');
     setActiveNavTab('family');
-    if (!selectedMember) {
-      setSelectedMember(SAMPLE_FAMILY_MEMBERS[0]);
-    }
+    setSelectedMember({ ...DEFAULT_PET_MEMBER, name: newPet.name });
+    setActiveRoomId(LIVING_ROOM_ID);
   };
 
   const handleClearSavedPets = async () => {
@@ -130,14 +138,44 @@ export default function App() {
     }
     setActiveNavTab(tab);
     setSelectedMember(null);
+    setChatMemberId(null);
+    if (tab === 'home') {
+      setActiveRoomId(LIVING_ROOM_ID);
+    }
+  };
+
+  const roomSwitcherItems: RoomSwitcherItem[] = [
+    { id: LIVING_ROOM_ID, label: 'LIVING ROOM' },
+    ...SAMPLE_FAMILY_MEMBERS.map((member) => ({
+      id: member.id,
+      label: member.name.toUpperCase(),
+    })),
+  ];
+
+  const handleSelectRoom = (roomId: string) => {
+    setActiveRoomId(roomId);
+    if (activeNavTab === 'family') {
+      if (roomId === LIVING_ROOM_ID) {
+        setSelectedMember(petMember);
+      } else {
+        const nextMember = SAMPLE_FAMILY_MEMBERS.find((member) => member.id === roomId) ?? null;
+        setSelectedMember(nextMember);
+      }
+    }
   };
 
   const orderedPhotos: PetPhoto[] = (['front', 'side', 'back', 'extra'] as PhotoAngle[])
     .map((angle) => draftPhotos[angle])
     .filter((photo): photo is PetPhoto => Boolean(photo));
 
-  const showPersonalRoom =
+  const showHomeRoom = createScreen === 'none' && activeNavTab === 'home';
+  const showFamilyRoom =
     createScreen === 'none' && activeNavTab === 'family' && selectedMember !== null;
+
+  const activeRoomMember =
+    activeRoomId === LIVING_ROOM_ID
+      ? null
+      : SAMPLE_FAMILY_MEMBERS.find((member) => member.id === activeRoomId) ?? null;
 
   return (
     <div className="w-full h-dvh bg-[#eae4d3] flex flex-col overflow-hidden">
@@ -170,39 +208,59 @@ export default function App() {
               )}
             </main>
           </>
-        ) : showPersonalRoom && selectedMember ? (
+        ) : showHomeRoom || showFamilyRoom ? (
           <SandboxGameScreen
+            key={activeRoomId}
+            roomKey={activeRoomId}
+            isMemberRoom={activeRoomMember !== null}
+            roomColorOverrides={activeRoomMember?.roomColors}
             activePet={activePet}
-            roomOwnerName={selectedMember.name}
+            roomOwnerName={activeRoomMember ? activeRoomMember.name : 'LIVING ROOM'}
+            switcherItems={roomSwitcherItems}
+            activeRoomId={activeRoomId}
+            onSelectRoom={handleSelectRoom}
             hasBottomNav
-            onBackFromPersonalRoom={() => setSelectedMember(null)}
+            onOpenSettings={showHomeRoom ? () => setSettingsOpen(true) : undefined}
+            onOpenMemberChat={
+              activeRoomMember
+                ? () => {
+                    setChatMemberId(activeRoomMember.id);
+                    setSelectedMember(null);
+                    setActiveNavTab('chat');
+                  }
+                : undefined
+            }
+            onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
             onBackToUploadSetup={() => setCreateScreen('upload-photos')}
           />
         ) : (
           <>
-            <PixelHeader
-              title={NAV_TITLES[activeNavTab]}
-              onOpenSettings={activeNavTab === 'home' ? () => setSettingsOpen(true) : undefined}
-            />
+            <PixelHeader title={NAV_TITLES[activeNavTab]} />
             <main className="flex-1 min-h-0 flex flex-col">
-              {activeNavTab === 'home' ? (
-                <HomeLandingScreen onOpenFamily={() => handleSelectNavTab('family')} />
-              ) : activeNavTab === 'chat' ? (
+              {activeNavTab === 'chat' ? (
                 <ChatScreen
                   members={SAMPLE_FAMILY_MEMBERS}
+                  initialMemberId={chatMemberId}
                   onVisitMemberRoom={(member) => {
                     setActiveNavTab('family');
                     setSelectedMember(member);
+                    setActiveRoomId(member.kind === 'pet' ? LIVING_ROOM_ID : member.id);
                   }}
                 />
               ) : activeNavTab === 'family' ? (
                 <FamilyListScreen
                   members={SAMPLE_FAMILY_MEMBERS}
-                  onSelectMember={(member) => setSelectedMember(member)}
+                  petMember={petMember}
+                  petSpriteUrl={activePet?.sprite?.spriteDataUrl}
+                  onSelectMember={(member) => {
+                    setSelectedMember(member);
+                    setActiveRoomId(member.kind === 'pet' ? LIVING_ROOM_ID : member.id);
+                  }}
+                  onAddPet={() => setCreateScreen('upload-photos')}
                 />
-              ) : (
-                <PlaceholderTabScreen tab={activeNavTab} />
-              )}
+              ) : activeNavTab === 'build' ? (
+                <PlaceholderTabScreen tab="build" />
+              ) : null}
             </main>
           </>
         )}

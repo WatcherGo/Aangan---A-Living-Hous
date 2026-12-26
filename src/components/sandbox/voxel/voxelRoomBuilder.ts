@@ -11,6 +11,7 @@ import {
   RugStyle,
   WallStyle,
 } from '../../../types/customization';
+import { RoomColorOverrides } from '../../../types/family';
 import { VoxelResourceTracker } from './voxelMaterials';
 import { createVoxelPixelTextures } from './voxelPixelTextures';
 
@@ -82,7 +83,10 @@ const FLOOR_PALETTES: Record<FloorStyle, [string, string, string, string]> = {
   tatami: ['#B8C183', '#AAB474', '#4B5E3D', '#C2CA90'],
 };
 
-export function buildVoxelRoom(tracker: VoxelResourceTracker): VoxelRoomRefs {
+export function buildVoxelRoom(
+  tracker: VoxelResourceTracker,
+  colorOverrides?: RoomColorOverrides,
+): VoxelRoomRefs {
   const roomGroup = new THREE.Group();
   const unitBox = tracker.trackGeometry(new THREE.BoxGeometry(1, 1, 1));
 
@@ -658,10 +662,10 @@ export function buildVoxelRoom(tracker: VoxelResourceTracker): VoxelRoomRefs {
   roomGroup.add(waterBowlGroup);
 
   const applyDecorAndHouse = (decor: DecorCustomization, house: HouseCustomization) => {
-    // Walls & Curtains
-    const wp = WALL_PALETTES[house.walls];
-    wallMat.color.set(wp.wall);
-    wallCapMat.color.set(wp.cap);
+    // Walls & Curtains (member rooms override only wall and rug colors)
+    const wp = WALL_PALETTES[colorOverrides ? 'cream' : house.walls];
+    wallMat.color.set(colorOverrides ? colorOverrides.wall : wp.wall);
+    wallCapMat.color.set(colorOverrides ? colorOverrides.wallCap : wp.cap);
     curtainMat.color.set(wp.curtain);
     curtainFoldMat.color.set(wp.curtainFold);
 
@@ -698,7 +702,18 @@ export function buildVoxelRoom(tracker: VoxelResourceTracker): VoxelRoomRefs {
     pillowSunnyGroup.visible = decor.bed === 'sunny';
     pillowTwinGroup.visible = decor.bed === 'berry';
 
-    // Rug pattern / visibility
+    // Rug pattern / visibility & optional member color override
+    if (colorOverrides) {
+      rugBorderMat.color.set(colorOverrides.rugBorder);
+      rugCenterMat.color.set(colorOverrides.rugCenter);
+      rugSolidMat.color.set(colorOverrides.rugSolid);
+      rugCheckerAltMat.color.set(colorOverrides.rugCheckerAlt);
+    } else {
+      rugBorderMat.color.set('#B93524');
+      rugCenterMat.color.set('#D88B68');
+      rugSolidMat.color.set('#689A78');
+      rugCheckerAltMat.color.set('#3D6B8E');
+    }
     rugRootGroup.visible = decor.rug !== 'off';
     rugStripesGroup.visible = decor.rug === 'stripes';
     rugCheckerGroup.visible = decor.rug === 'checker';

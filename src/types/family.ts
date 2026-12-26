@@ -30,13 +30,28 @@ export const SARVAM_LANGUAGES: SarvamLanguageOption[] = [
   { code: 'en-IN', label: 'English (India)' },
 ];
 
+export const LIVING_ROOM_ID = 'living-room';
+
+export interface RoomColorOverrides {
+  wall: string;
+  wallCap: string;
+  rugBorder: string;
+  rugCenter: string;
+  rugSolid: string;
+  rugCheckerAlt: string;
+}
+
+export type FamilyMemberKind = 'human' | 'pet';
+
 export interface FamilyMember {
   id: string;
   name: string;
   relation: string;
   badgeColor: string;
+  kind: FamilyMemberKind;
   defaultLanguageCode: SarvamLanguageCode;
   voiceSpeaker: 'priya' | 'shubh';
+  roomColors?: RoomColorOverrides;
 }
 
 export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
@@ -45,39 +60,94 @@ export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
     name: 'Amma',
     relation: 'Mother',
     badgeColor: '#D9822B',
+    kind: 'human',
     defaultLanguageCode: 'ta-IN',
     voiceSpeaker: 'priya',
+    roomColors: {
+      wall: '#F2E5C6',
+      wallCap: '#DDD0AE',
+      rugBorder: '#9A2E22',
+      rugCenter: '#D9822B',
+      rugSolid: '#C97B2A',
+      rugCheckerAlt: '#9A2E22',
+    },
   },
   {
     id: 'appa',
     name: 'Appa',
     relation: 'Father',
     badgeColor: '#3D6B8E',
+    kind: 'human',
     defaultLanguageCode: 'hi-IN',
     voiceSpeaker: 'shubh',
+    roomColors: {
+      wall: '#D0DCE5',
+      wallCap: '#B8C7D3',
+      rugBorder: '#26435C',
+      rugCenter: '#4E7B9C',
+      rugSolid: '#3D6B8E',
+      rugCheckerAlt: '#26435C',
+    },
   },
   {
     id: 'aarav',
     name: 'Aarav',
     relation: 'Brother',
     badgeColor: '#4D9B8E',
+    kind: 'human',
     defaultLanguageCode: 'en-IN',
     voiceSpeaker: 'shubh',
+    roomColors: {
+      wall: '#CEE0D1',
+      wallCap: '#B5CBB8',
+      rugBorder: '#2A635C',
+      rugCenter: '#5A9E93',
+      rugSolid: '#4D9B8E',
+      rugCheckerAlt: '#2A635C',
+    },
   },
   {
     id: 'diya',
     name: 'Diya',
     relation: 'Sister',
     badgeColor: '#C65A45',
+    kind: 'human',
     defaultLanguageCode: 'te-IN',
     voiceSpeaker: 'priya',
+    roomColors: {
+      wall: '#F0D4C8',
+      wallCap: '#DBBCAF',
+      rugBorder: '#7D3B56',
+      rugCenter: '#C46F84',
+      rugSolid: '#A8556B',
+      rugCheckerAlt: '#7D3B56',
+    },
   },
   {
     id: 'dadi',
     name: 'Dadi',
     relation: 'Grandmother',
     badgeColor: '#B58939',
+    kind: 'human',
     defaultLanguageCode: 'gu-IN',
     voiceSpeaker: 'priya',
+    roomColors: {
+      wall: '#E6DCC8',
+      wallCap: '#D0C4AC',
+      rugBorder: '#5B673D',
+      rugCenter: '#B58939',
+      rugSolid: '#7B8451',
+      rugCheckerAlt: '#5B673D',
+    },
   },
 ];
+
+export const DEFAULT_PET_MEMBER: FamilyMember = {
+  id: 'pet',
+  name: 'Pixi',
+  relation: 'Family Pet',
+  badgeColor: '#8B5E3C',
+  kind: 'pet',
+  defaultLanguageCode: 'en-IN',
+  voiceSpeaker: 'shubh',
+};

@@ -1,23 +1,36 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { transcribeAudioClip, translateAndSpeakMessage } from '../../services/sarvamService';
+import {
+  ChatMessage,
+  ChatThreadId,
+  FAMILY_GROUP_ID,
+  FAMILY_GROUP_NAME,
+  getLanguageLabel,
+} from '../../types/chat';
 import {
   FamilyMember,
   SARVAM_LANGUAGES,
   SarvamLanguageCode,
 } from '../../types/family';
 import {
+  PixelBackIcon,
   PixelChatNavIcon,
+  PixelFamilyNavIcon,
   PixelMicIcon,
   PixelSendIcon,
-  PixelSpeakerOnIcon,
 } from '../pixel/PixelIcons';
+import { ChatMessageBubble } from './ChatMessageBubble';
+import { ChatThreadList } from './ChatThreadList';
 
-const STORAGE_KEY = 'aangan_chat_messages_v1';
+const STORAGE_KEY = 'aangan_chat_messages_v2';
+const LEGACY_STORAGE_KEY = 'aangan_chat_messages_v1';
 
-interface ChatMessage {
+interface LegacyChatMessage {
   id: string;
-  memberId: string;
-  memberName: string;
+  memberId?: string;
+  memberName?: string;
+  threadId?: string;
+  recipientLabel?: string;
   originalText: string;
   translatedText: string;
   targetLanguageCode: SarvamLanguageCode;
@@ -27,41 +40,61 @@ interface ChatMessage {
 
 interface ChatScreenProps {
   members: FamilyMember[];
+  initialMemberId?: string | null;
   onVisitMemberRoom: (member: FamilyMember) => void;
 }
 
-function getLanguageLabel(code: SarvamLanguageCode): string {
-  return SARVAM_LANGUAGES.find((item) => item.code === code)?.label || code;
-}
+function loadInitialMessages(): ChatMessage[] {
+  try {
+    const rawV2 = window.localStorage.getItem(STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as ChatMessage[];
+      return Array.isArray(parsed) ? parsed : [];
+    }
 
-function formatMessageTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const rawLegacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!rawLegacy) return [];
+    const parsedLegacy = JSON.parse(rawLegacy) as LegacyChatMessage[];
+    if (!Array.isArray(parsedLegacy)) return [];
+
+    return parsedLegacy.map((item) => ({
+      id: item.id,
+      threadId: item.threadId || item.memberId || FAMILY_GROUP_ID,
+      recipientLabel: item.recipientLabel || item.memberName || FAMILY_GROUP_NAME,
+      originalText: item.originalText,
+      translatedText: item.translatedText,
+      targetLanguageCode: item.targetLanguageCode,
+      audioBase64: item.audioBase64,
+      createdAtIso: item.createdAtIso,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({
   members,
+  initialMemberId,
   onVisitMemberRoom,
 }) => {
-  const [selectedMemberId, setSelectedMemberId] = useState<string>(members[0]?.id || 'amma');
-  const selectedMember =
-    members.find((item) => item.id === selectedMemberId) || members[0];
+  const initialThread: ChatThreadId =
+    initialMemberId && members.some((item) => item.id === initialMemberId)
+      ? initialMemberId
+      : FAMILY_GROUP_ID;
+
+  const [activeThreadId, setActiveThreadId] = useState<ChatThreadId>(initialThread);
+  const [showMobileThread, setShowMobileThread] = useState<boolean>(Boolean(initialMemberId));
+
+  const isGroupThread = activeThreadId === FAMILY_GROUP_ID;
+  const activeMember = isGroupThread
+    ? undefined
+    : members.find((item) => item.id === activeThreadId) || members[0];
 
   const [targetLanguage, setTargetLanguage] = useState<SarvamLanguageCode>(
-    selectedMember?.defaultLanguageCode || 'hi-IN',
+    activeMember?.defaultLanguageCode || 'hi-IN',
   );
   const [draftText, setDraftText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as ChatMessage[];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [messages, setMessages] = useState<ChatMessage[]>(loadInitialMessages);
 
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -75,13 +108,32 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const chunksRef = useRef<Blob[]>([]);
   const listEndRef = useRef<HTMLDivElement | null>(null);
 
+  const threadMessages = useMemo(
+    () => messages.filter((msg) => msg.threadId === activeThreadId),
+    [messages, activeThreadId],
+  );
+
+  useEffect(() => {
+    if (!initialMemberId) return;
+    const match = members.find((item) => item.id === initialMemberId);
+    if (!match) return;
+    setActiveThreadId(match.id);
+    setTargetLanguage(match.defaultLanguageCode);
+    setShowMobileThread(true);
+    setErrorMessage(null);
+  }, [initialMemberId, members]);
+
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30)));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-50)));
     } catch {
       // Ignore storage quota issues
     }
   }, [messages]);
+
+  useEffect(() => {
+    listEndRef.current?.scrollIntoView({ behavior: 'auto' });
+  }, [activeThreadId, threadMessages.length]);
 
   useEffect(() => {
     return () => {
@@ -101,18 +153,28 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     };
   }, []);
 
-  const handleSelectMember = (member: FamilyMember) => {
-    setSelectedMemberId(member.id);
-    setTargetLanguage(member.defaultLanguageCode);
-    setErrorMessage(null);
-  };
-
   const stopAudioPlayback = () => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
     setPlayingMessageId(null);
+  };
+
+  const handleSelectThread = (threadId: ChatThreadId) => {
+    stopAudioPlayback();
+    setActiveThreadId(threadId);
+    setShowMobileThread(true);
+    setErrorMessage(null);
+
+    if (threadId === FAMILY_GROUP_ID) {
+      setTargetLanguage('hi-IN');
+    } else {
+      const member = members.find((item) => item.id === threadId);
+      if (member) {
+        setTargetLanguage(member.defaultLanguageCode);
+      }
+    }
   };
 
   const handlePlayAudio = (message: ChatMessage) => {
@@ -144,7 +206,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const handleSendMessage = async (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = draftText.trim();
-    if (!trimmed || sending || !selectedMember) return;
+    if (!trimmed || sending) return;
+
+    const recipientLabel = isGroupThread
+      ? FAMILY_GROUP_NAME
+      : activeMember?.name || FAMILY_GROUP_NAME;
+    const speaker = isGroupThread ? 'priya' : activeMember?.voiceSpeaker || 'priya';
 
     setSending(true);
     setErrorMessage(null);
@@ -153,13 +220,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       const result = await translateAndSpeakMessage({
         text: trimmed,
         targetLanguageCode: targetLanguage,
-        speaker: selectedMember.voiceSpeaker,
+        speaker,
       });
 
       const nextMessage: ChatMessage = {
         id: result.requestId || `${Date.now()}`,
-        memberId: selectedMember.id,
-        memberName: selectedMember.name,
+        threadId: activeThreadId,
+        recipientLabel,
         originalText: trimmed,
         translatedText: result.translatedText,
         targetLanguageCode: result.targetLanguageCode,
@@ -169,9 +236,6 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
       setMessages((prev) => [...prev, nextMessage]);
       setDraftText('');
-      window.setTimeout(() => {
-        listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }, 40);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to send message through Sarvam AI.',
@@ -244,40 +308,70 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     }
   };
 
+  const threadTitle = isGroupThread ? FAMILY_GROUP_NAME : activeMember?.name || 'Chat';
+  const threadSubtitle = isGroupThread
+    ? `${members.length} members · ${getLanguageLabel(targetLanguage)}`
+    : `${activeMember?.relation || 'Family'} · ${getLanguageLabel(targetLanguage)}`;
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#eae4d3]">
-      {/* Recipient & Target Language Selector */}
-      <div className="shrink-0 bg-[#f6f2e8] border-b-2 border-[#1d1b18] px-3 py-2.5">
-        <div className="max-w-3xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
-            {members.map((member) => {
-              const isSelected = member.id === selectedMember?.id;
-              return (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => handleSelectMember(member)}
-                  className={`min-h-[40px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
-                    isSelected
-                      ? 'bg-[#1d1b18] text-[#f6f2e8]'
-                      : 'bg-[#eae4d3] text-[#1d1b18] hover:bg-[#ffffff]'
-                  }`}
-                >
-                  {member.name}
-                </button>
-              );
-            })}
+    <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[272px_1fr] bg-[#eae4d3] overflow-hidden">
+      {/* Left Pane: Family Group + Member Threads */}
+      <div className={`${showMobileThread ? 'hidden md:block' : 'block'} min-h-0 h-full overflow-hidden`}>
+        <ChatThreadList
+          members={members}
+          activeThreadId={activeThreadId}
+          messages={messages}
+          onSelectThread={handleSelectThread}
+        />
+      </div>
+
+      {/* Right Pane: Active Conversation */}
+      <section
+        aria-label={`${threadTitle} conversation`}
+        className={`${showMobileThread ? 'flex' : 'hidden md:flex'} flex-col min-h-0 h-full overflow-hidden bg-[#eae4d3]`}
+      >
+        {/* Thread Header */}
+        <header className="shrink-0 bg-[#f6f2e8] border-b-2 border-[#1d1b18] px-3 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowMobileThread(false)}
+              aria-label="Back to chat list"
+              className="md:hidden pixel-btn-surface min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+            >
+              <PixelBackIcon className="w-4 h-4 text-[#1d1b18]" />
+            </button>
+
+            <div
+              className="w-10 h-10 border-2 border-[#1d1b18] flex items-center justify-center shrink-0 text-[#f6f2e8] font-pixel-display text-xs"
+              style={{
+                backgroundColor: isGroupThread ? '#2e4a3d' : activeMember?.badgeColor || '#1d1b18',
+              }}
+              aria-hidden="true"
+            >
+              {isGroupThread ? (
+                <PixelFamilyNavIcon className="w-5 h-5" />
+              ) : (
+                activeMember?.name.slice(0, 1).toUpperCase()
+              )}
+            </div>
+
+            <div className="flex flex-col min-w-0">
+              <h2 className="font-pixel-display text-[11px] sm:text-xs text-[#1d1b18] truncate">
+                {threadTitle}
+              </h2>
+              <span className="font-pixel-body text-lg leading-none text-[#575045] truncate">
+                {threadSubtitle}
+              </span>
+            </div>
           </div>
 
-          <label className="flex items-center gap-2 shrink-0">
-            <span className="font-pixel-body text-lg text-[#575045] whitespace-nowrap">
-              Voice:
-            </span>
+          <div className="flex items-center gap-2 shrink-0">
             <select
               value={targetLanguage}
               onChange={(e) => setTargetLanguage(e.target.value as SarvamLanguageCode)}
-              aria-label="Target language"
-              className="min-h-[40px] bg-[#ffffff] border-2 border-[#1d1b18] px-2.5 font-pixel-body text-xl text-[#1d1b18] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+              aria-label="Translation and voice language"
+              className="min-h-[40px] max-w-[120px] sm:max-w-none bg-[#ffffff] border-2 border-[#1d1b18] px-2 font-pixel-body text-lg sm:text-xl text-[#1d1b18] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
             >
               {SARVAM_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -285,138 +379,115 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 </option>
               ))}
             </select>
-          </label>
-        </div>
-      </div>
 
-      {/* Messages Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto flex flex-col gap-3">
-          {messages.length === 0 ? (
-            <div className="bg-[#f6f2e8] pixel-box p-6 flex flex-col items-center text-center gap-3 my-6">
-              <div className="w-12 h-12 bg-[#d4deb3] border-2 border-[#1d1b18] flex items-center justify-center">
-                <PixelChatNavIcon className="w-6 h-6 text-[#1e2819]" />
-              </div>
-              <h2 className="font-pixel-display text-xs text-[#1d1b18]">
-                FAMILY VOICE &amp; TRANSLATION
-              </h2>
-              <p className="font-pixel-body text-2xl leading-snug text-[#575045] max-w-md">
-                Write or speak a note below. Sarvam AI translates it into{' '}
-                {getLanguageLabel(targetLanguage)} for {selectedMember?.name} and generates natural
-                voice playback.
-              </p>
-            </div>
-          ) : (
-            messages.map((msg) => {
-              const targetMember = members.find((item) => item.id === msg.memberId);
-              const isPlaying = playingMessageId === msg.id;
+            {!isGroupThread && activeMember ? (
+              <button
+                type="button"
+                onClick={() => onVisitMemberRoom(activeMember)}
+                className="hidden sm:flex pixel-btn-surface min-h-[40px] px-3 items-center font-pixel-display text-[9px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+              >
+                PROFILE
+              </button>
+            ) : null}
+          </div>
+        </header>
 
-              return (
-                <article
-                  key={msg.id}
-                  className="bg-[#f6f2e8] pixel-box p-3.5 sm:p-4 flex flex-col gap-2.5"
+        {/* Scrollable Message Thread */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
+          <div className="max-w-2xl mx-auto flex flex-col gap-3">
+            {threadMessages.length === 0 ? (
+              <div className="bg-[#f6f2e8] pixel-box p-6 flex flex-col items-center text-center gap-3 my-8">
+                <div
+                  className="w-14 h-14 border-2 border-[#1d1b18] flex items-center justify-center text-[#1e2819]"
+                  style={{ backgroundColor: isGroupThread ? '#d4deb3' : '#eae4d3' }}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[#575045] font-pixel-body text-lg">
-                    <span>
-                      To {msg.memberName} · {getLanguageLabel(msg.targetLanguageCode)}
-                    </span>
-                    <span className="tabular-nums">{formatMessageTime(msg.createdAtIso)}</span>
-                  </div>
-
-                  <p className="font-pixel-body text-2xl leading-snug text-[#1d1b18] break-words">
-                    {msg.translatedText}
-                  </p>
-
-                  {msg.originalText !== msg.translatedText ? (
-                    <p className="font-pixel-body text-lg leading-snug text-[#575045] border-t border-[#d5cdba] pt-1.5 break-words">
-                      Original: {msg.originalText}
-                    </p>
-                  ) : null}
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handlePlayAudio(msg)}
-                      className={`min-h-[44px] px-3.5 flex items-center gap-2 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
-                        isPlaying ? 'pixel-btn-primary' : 'pixel-btn-surface'
-                      }`}
-                    >
-                      <PixelSpeakerOnIcon className="w-4 h-4" />
-                      <span>{isPlaying ? 'STOP VOICE' : 'PLAY VOICE'}</span>
-                    </button>
-
-                    {targetMember ? (
-                      <button
-                        type="button"
-                        onClick={() => onVisitMemberRoom(targetMember)}
-                        className="pixel-btn-surface min-h-[44px] px-3.5 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
-                      >
-                        VISIT {targetMember.name.toUpperCase()}&apos;S ROOM
-                      </button>
-                    ) : null}
-                  </div>
-                </article>
-              );
-            })
-          )}
-          <div ref={listEndRef} />
+                  {isGroupThread ? (
+                    <PixelFamilyNavIcon className="w-7 h-7" />
+                  ) : (
+                    <PixelChatNavIcon className="w-7 h-7" />
+                  )}
+                </div>
+                <h3 className="font-pixel-display text-xs text-[#1d1b18]">
+                  {isGroupThread ? 'FAMILY GROUP CHAT' : `MESSAGE ${threadTitle.toUpperCase()}`}
+                </h3>
+                <p className="font-pixel-body text-2xl leading-snug text-[#575045] max-w-md">
+                  {isGroupThread
+                    ? `Share one update for the whole family. Notes translate into ${getLanguageLabel(targetLanguage)} with voice playback.`
+                    : `Type or speak a note for ${threadTitle}. It translates into ${getLanguageLabel(targetLanguage)} with voice playback.`}
+                </p>
+              </div>
+            ) : (
+              threadMessages.map((msg) => (
+                <ChatMessageBubble
+                  key={msg.id}
+                  message={msg}
+                  isPlaying={playingMessageId === msg.id}
+                  onTogglePlay={handlePlayAudio}
+                />
+              ))
+            )}
+            <div ref={listEndRef} />
+          </div>
         </div>
-      </div>
 
-      {/* Inline Error Banner (when API returns an error or missing key) */}
-      {errorMessage ? (
-        <div
-          role="alert"
-          className="shrink-0 bg-[#fbe8e5] border-t-2 border-[#1d1b18] px-3 py-2 text-center font-pixel-body text-xl text-[#701c11]"
+        {/* Inline Error Banner */}
+        {errorMessage ? (
+          <div
+            role="alert"
+            className="shrink-0 bg-[#fbe8e5] border-t-2 border-[#1d1b18] px-3 py-2 text-center font-pixel-body text-xl text-[#701c11]"
+          >
+            {errorMessage}
+          </div>
+        ) : null}
+
+        {/* Composer */}
+        <form
+          onSubmit={handleSendMessage}
+          className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] p-2.5 sm:p-3"
         >
-          {errorMessage}
-        </div>
-      ) : null}
+          <div className="max-w-2xl mx-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleRecording}
+              disabled={transcribing || sending}
+              aria-label={recording ? 'Stop voice recording' : 'Record voice note'}
+              className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
+                recording ? 'pixel-btn-primary' : 'pixel-btn-surface'
+              }`}
+            >
+              <PixelMicIcon className="w-5 h-5" />
+              {recording ? (
+                <span className="font-pixel-display text-[8px]">STOP</span>
+              ) : null}
+            </button>
 
-      {/* Message Composer */}
-      <form
-        onSubmit={handleSendMessage}
-        className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] p-2.5 sm:p-3"
-      >
-        <div className="max-w-3xl mx-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleToggleRecording}
-            disabled={transcribing || sending}
-            aria-label={recording ? 'Stop voice recording' : 'Record voice note'}
-            className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
-              recording ? 'pixel-btn-primary' : 'pixel-btn-surface'
-            }`}
-          >
-            <PixelMicIcon className="w-5 h-5" />
-          </button>
+            <input
+              type="text"
+              value={draftText}
+              onChange={(e) => setDraftText(e.target.value)}
+              maxLength={1000}
+              disabled={sending || transcribing}
+              placeholder={
+                recording
+                  ? 'Listening... tap stop when done'
+                  : transcribing
+                    ? 'Transcribing voice note...'
+                    : `Message ${threadTitle}...`
+              }
+              className="flex-1 min-w-0 min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
+            />
 
-          <input
-            type="text"
-            value={draftText}
-            onChange={(e) => setDraftText(e.target.value)}
-            maxLength={1000}
-            disabled={sending || transcribing}
-            placeholder={
-              recording
-                ? 'Listening... tap mic to stop'
-                : transcribing
-                  ? 'Transcribing with Sarvam Saaras...'
-                  : `Message ${selectedMember?.name || 'family'}...`
-            }
-            className="flex-1 min-w-0 min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
-          />
-
-          <button
-            type="submit"
-            disabled={!draftText.trim() || sending || transcribing || recording}
-            className="pixel-btn-primary min-h-[44px] px-4 flex items-center gap-2 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
-          >
-            <PixelSendIcon className="w-3.5 h-3.5" />
-            <span>{sending ? 'SENDING' : 'SEND'}</span>
-          </button>
-        </div>
-      </form>
+            <button
+              type="submit"
+              disabled={!draftText.trim() || sending || transcribing || recording}
+              className="pixel-btn-primary min-h-[44px] px-4 flex items-center gap-2 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+            >
+              <PixelSendIcon className="w-3.5 h-3.5" />
+              <span>{sending ? 'SENDING' : 'SEND'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 };

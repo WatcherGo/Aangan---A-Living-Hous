@@ -11,6 +11,7 @@ import {
   DEFAULT_CUSTOMIZATION,
   PetSandboxCustomization,
 } from '../../types/customization';
+import { RoomColorOverrides } from '../../types/family';
 import { EnergyStyle, IdleHabit, SandboxActionId, SocialStyle } from '../../types/pet';
 import {
   evaluateInstinct,
@@ -48,6 +49,9 @@ export interface SoundTestEvent {
 }
 
 interface SandboxRoomCanvasProps {
+  roomKey?: string;
+  showPet?: boolean;
+  roomColorOverrides?: RoomColorOverrides;
   behavior: SandboxBehaviorConfig;
   customization?: PetSandboxCustomization;
   habitHistory?: PetHabitHistory | null;
@@ -197,6 +201,9 @@ function detectSoftwareGl(): boolean {
 }
 
 export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
+  roomKey = 'living-room',
+  showPet = true,
+  roomColorOverrides,
   behavior,
   customization = DEFAULT_CUSTOMIZATION,
   habitHistory = null,
@@ -281,11 +288,11 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   }, [resetViewNonce]);
 
   useEffect(() => {
-    if (sleepLightsOff && !prevSleepRef.current) {
+    if (showPet && sleepLightsOff && !prevSleepRef.current) {
       retroAudio.playLullaby();
     }
     prevSleepRef.current = sleepLightsOff;
-  }, [sleepLightsOff]);
+  }, [showPet, sleepLightsOff]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -319,7 +326,10 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     renderer.domElement.className =
       'w-full h-full block touch-none outline-none cursor-grab active:cursor-grabbing';
     renderer.domElement.style.imageRendering = 'auto';
-    renderer.domElement.setAttribute('aria-label', 'Interactive 3D voxel pet diorama');
+    renderer.domElement.setAttribute(
+      'aria-label',
+      showPet ? 'Interactive 3D voxel pet diorama' : 'Interactive 3D voxel room',
+    );
     container.appendChild(renderer.domElement);
 
     const handleContextLost = (e: Event) => {
@@ -408,21 +418,23 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     dirLight.shadow.normalBias = 0.025;
     scene.add(dirLight);
 
-    // Build Room, Pet, and Effects
+    // Build Room, Optional Pet, and Effects
     const tracker = createVoxelResourceTracker();
-    const room = buildVoxelRoom(tracker);
+    const room = buildVoxelRoom(tracker, roomColorOverrides);
     room.applyDecorAndHouse(initialCustom.decor, initialCustom.house);
     scene.add(room.roomGroup);
 
-    const pet = buildVoxelPet(tracker);
-    pet.applyLookCustomization(initialCustom.look);
     const startRugVisible = initialCustom.decor.rug !== 'off';
-    pet.rootGroup.position.set(
-      room.rugSpot.x,
-      getFloorHeightAt(room.rugSpot.x, room.rugSpot.z, startRugVisible),
-      room.rugSpot.z,
-    );
-    scene.add(pet.rootGroup);
+    const pet = showPet ? buildVoxelPet(tracker) : null;
+    if (pet) {
+      pet.applyLookCustomization(initialCustom.look);
+      pet.rootGroup.position.set(
+        room.rugSpot.x,
+        getFloorHeightAt(room.rugSpot.x, room.rugSpot.z, startRugVisible),
+        room.rugSpot.z,
+      );
+      scene.add(pet.rootGroup);
+    }
 
     const effects = createVoxelEffects(
       room.roomGroup,
@@ -476,7 +488,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     let reactionCooldown = 0;
     let plantShakeAmp = 0;
     let plantShakePhase = 0;
-    let petSizeScale = pet.getSizeScale();
+    let petSizeScale = pet ? pet.getSizeScale() : 1;
     customDirtyRef.current = false;
 
     // Strict Single Finite State Machine (FSM)
@@ -618,6 +630,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
     let lastPetReactionAt = 0;
     const triggerPetReaction = (fromRoom = false) => {
+      if (!pet) return;
       const now = performance.now();
       if (now - lastPetReactionAt < 400) return;
       lastPetReactionAt = now;
@@ -645,7 +658,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const applyRoomReaction = (reaction: RoomReaction | null) => {
-      if (!reaction || reactionCooldown > 0) return;
+      if (!pet || !reaction || reactionCooldown > 0) return;
       if (fsmState === 'eating' || fsmState === 'bathing' || fsmState === 'playing') return;
       if (sleepLightsRef.current && reaction.microHabit !== 'cozy_sigh') return;
 
@@ -776,12 +789,17 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       pointerMovedDist = 0;
       updateNdc(e.clientX, e.clientY);
 
-      const candidates: THREE.Object3D[] = [pet.petHitBox, room.lampHitBox];
+      const candidates: THREE.Object3D[] = [room.lampHitBox];
+      if (pet) candidates.unshift(pet.petHitBox);
       if (room.plantGroup.visible) candidates.push(room.plantHitBox);
       const hits = raycaster.intersectObjects(candidates, false);
-      const petHit = hits.find((h) => h.object === pet.petHitBox);
+      const petHit = pet ? hits.find((h) => h.object === pet.petHitBox) : undefined;
       // Pet wins pointerdown if unoccluded or closest interactive target
-      if (petHit && (hits[0]?.object === pet.petHitBox || petHit.distance <= (hits[0]?.distance ?? 0) + 0.15)) {
+      if (
+        pet &&
+        petHit &&
+        (hits[0]?.object === pet.petHitBox || petHit.distance <= (hits[0]?.distance ?? 0) + 0.15)
+      ) {
         isSwipingPet = true;
         controls.enabled = false;
         triggerPetReaction(true);
@@ -794,7 +812,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
       pointerMovedDist = Math.max(pointerMovedDist, dist);
 
-      if (!isSwipingPet) return;
+      if (!pet || !isSwipingPet) return;
       const now = performance.now();
       if (now - lastSwipeAt < 420) return;
 
@@ -860,8 +878,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         plantShakePhase = 0;
         effects.spawnLeafRustle(2.35, 0.04, -2.35);
         retroAudio.playRustle();
-        onHabitEventRef.current?.('plant_rustle', currentPeriod, weatherMode, lampOn);
-        applyRoomReaction(evaluateRoomReaction('plant_rustle', currentPeriod, sleepLightsRef.current));
+        if (pet) {
+          onHabitEventRef.current?.('plant_rustle', currentPeriod, weatherMode, lampOn);
+          applyRoomReaction(evaluateRoomReaction('plant_rustle', currentPeriod, sleepLightsRef.current));
+        } else {
+          emitStatus('PLANT RUSTLED');
+        }
         return;
       }
 
@@ -874,13 +896,14 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         return;
       }
 
-      // 4. Floor / Rug -> Ripple ring + call pet over
+      // 4. Floor / Rug -> Ripple ring + call pet over (when pet is present)
       lastRoomTapAt = nowTap;
       idleSecondsSinceAction = 0;
       const rugOn = customizationRef.current.decor.rug !== 'off';
       const pt = clampToOpenFloor(closestHit.point.x, closestHit.point.z);
       effects.spawnRipple(pt.x, pt.z);
       retroAudio.playTapFloor();
+      if (!pet) return;
       onHabitEventRef.current?.('floor_tap', currentPeriod, weatherMode, lampOn);
       lastTapFocus.set(pt.x, 0.15, pt.z);
       tapFocusTimer = 2.6;
@@ -993,7 +1016,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       if (customDirtyRef.current) {
         customDirtyRef.current = false;
         room.applyDecorAndHouse(custom.decor, custom.house);
-        pet.applyLookCustomization(custom.look);
+        pet?.applyLookCustomization(custom.look);
         effects.setRugVisible(custom.decor.rug !== 'off');
         lampOn = custom.decor.lamp !== 'off';
       }
@@ -1128,6 +1151,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         resetAnimating = true;
       }
 
+      if (pet) {
       if (q.triggerAction) {
         const act = q.triggerAction;
         q.triggerAction = undefined;
@@ -2170,6 +2194,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
       jawAngle = THREE.MathUtils.damp(jawAngle, targetJawOpen, 28, dt);
       pet.jawPivot.rotation.x = jawAngle;
+      }
 
       // 8. Smooth Camera Reset Transition
       if (resetAnimating) {
@@ -2256,11 +2281,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       envRT.dispose();
       pmremGenerator.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [roomKey, showPet, roomColorOverrides]);
 
   return (
     <div ref={mountRef} className="w-full h-full relative overflow-hidden bg-[#1b2133]">

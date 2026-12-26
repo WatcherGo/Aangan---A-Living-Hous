@@ -36,6 +36,7 @@ import {
   recordHabitEvent,
   sanitizeAppearanceParams,
 } from '../../services/storage';
+import { RoomColorOverrides } from '../../types/family';
 import { SandboxActionId, SavedPet } from '../../types/pet';
 import { DogSoundType, retroAudio } from '../../utils/retroAudio';
 import {
@@ -43,11 +44,13 @@ import {
   PixelBathDropIcon,
   PixelBedIcon,
   PixelBowlIcon,
+  PixelChatNavIcon,
   PixelCoatBrushIcon,
   PixelCollarIcon,
   PixelEarsIcon,
   PixelFeedBoneIcon,
   PixelFloorIcon,
+  PixelGearIcon,
   PixelLampIcon,
   PixelPetSparkleIcon,
   PixelPlantIcon,
@@ -99,9 +102,22 @@ function mapBehaviorToSandbox(pet: SavedPet): SandboxBehaviorConfig {
   };
 }
 
+export interface RoomSwitcherItem {
+  id: string;
+  label: string;
+}
+
 interface SandboxGameScreenProps {
   activePet?: SavedPet | null;
   roomOwnerName?: string;
+  roomKey?: string;
+  isMemberRoom?: boolean;
+  roomColorOverrides?: RoomColorOverrides;
+  switcherItems?: RoomSwitcherItem[];
+  activeRoomId?: string;
+  onSelectRoom?: (roomId: string) => void;
+  onOpenSettings?: () => void;
+  onOpenMemberChat?: () => void;
   hasBottomNav?: boolean;
   onBackFromPersonalRoom?: () => void;
   onBackToUploadSetup: () => void;
@@ -134,10 +150,19 @@ type LookActionId = 'coat' | 'ears' | 'tail' | 'collar' | 'size' | 'voice';
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   activePet,
   roomOwnerName,
+  roomKey,
+  isMemberRoom = false,
+  roomColorOverrides,
+  switcherItems,
+  activeRoomId,
+  onSelectRoom,
+  onOpenSettings,
+  onOpenMemberChat,
   hasBottomNav = false,
   onBackFromPersonalRoom,
   onBackToUploadSetup,
 }) => {
+  const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [behavior, setBehavior] = useState<SandboxBehaviorConfig>(() =>
     activePet
       ? mapBehaviorToSandbox(activePet)
@@ -159,7 +184,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
     bath: false,
   });
   const [traitsOpen, setTraitsOpen] = useState(false);
-  const [soundMuted, setSoundMuted] = useState(true);
+  const [soundMuted, setSoundMuted] = useState(() => retroAudio.isMuted());
   const [voiceSize, setVoiceSize] = useState(() =>
     voiceStyleToSize(loadSavedCustomization().look.voice),
   );
@@ -167,7 +192,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [soundTestEvent, setSoundTestEvent] = useState<SoundTestEvent | null>(null);
   const [resetViewNonce, setResetViewNonce] = useState(0);
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('clear');
-  const [roomStatus, setRoomStatus] = useState('WANDERING ROOM');
+  const [roomStatus, setRoomStatus] = useState(
+    isMemberRoom ? 'MEMBER ROOM' : 'WANDERING ROOM',
+  );
   const [actionEvent, setActionEvent] = useState<SandboxActionEvent | null>(null);
   const [habitHistory, setHabitHistory] = useState<PetHabitHistory | null>(null);
 
@@ -243,12 +270,13 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
       setVoiceSize(nextVoiceSize);
       retroAudio.setVoiceSize(nextVoiceSize);
     }
+    if (isMemberRoom) return;
     setRoomStatus(
       activePet.behavior.analysisSource === 'local-motion'
         ? `${activePet.name.toUpperCase()} READY (LOCAL)`
         : `${activePet.name.toUpperCase()} READY`,
     );
-  }, [activePet]);
+  }, [activePet, isMemberRoom]);
 
   // Keep Web Audio pitch synced with saved LOOK voice on initial mount
   useEffect(() => {
@@ -566,25 +594,29 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
 
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
-      {/* Top ~72%+: Edge-to-Edge 3D Voxel Diorama Room */}
+      {/* Edge-to-Edge 3D Voxel Diorama Room */}
       <section
-        aria-label="Living pixel room"
+        aria-label={isMemberRoom ? 'Member pixel room' : 'Living pixel room'}
         className="flex-1 min-h-0 w-full relative overflow-hidden"
       >
         <SandboxRoomCanvas
+          key={effectiveRoomKey}
+          roomKey={effectiveRoomKey}
+          showPet={!isMemberRoom}
+          roomColorOverrides={roomColorOverrides}
           behavior={behavior}
           customization={customization}
           habitHistory={habitHistory}
-          sleepLightsOff={sleepLightsOff}
-          actionEvent={actionEvent}
-          soundTestEvent={soundTestEvent}
+          sleepLightsOff={isMemberRoom ? false : sleepLightsOff}
+          actionEvent={isMemberRoom ? null : actionEvent}
+          soundTestEvent={isMemberRoom ? null : soundTestEvent}
           resetViewNonce={resetViewNonce}
           onStatusChange={setRoomStatus}
           onWeatherChange={setWeatherMode}
           onActiveActionChange={setActiveAction}
           onToggleLampFromRoom={handleToggleLampFromRoom}
           onCycleWeatherFromRoom={handleCycleWeatherFromRoom}
-          onHabitEvent={logHabit}
+          onHabitEvent={isMemberRoom ? undefined : logHabit}
         />
 
         {/* Minimal Floating Top Bar */}
@@ -613,6 +645,18 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           </div>
 
           <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            {onOpenSettings ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Open settings"
+                title="Settings"
+                className="pixel-btn-surface min-h-[38px] min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
+              >
+                <PixelGearIcon className="w-4 h-4" />
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={handleToggleSound}
@@ -642,19 +686,33 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               <PixelResetViewIcon className="w-4 h-4" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => setTraitsOpen((prev) => !prev)}
-              aria-expanded={traitsOpen}
-              className={`min-h-[38px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] cursor-pointer shrink-0 ${
-                traitsOpen
-                  ? 'bg-[#1d1b18] text-[#f6f2e8]'
-                  : 'pixel-btn-surface'
-              }`}
-            >
-              <PixelSlidersIcon className="w-3.5 h-3.5" />
-              <span>TEST TRAITS</span>
-            </button>
+            {isMemberRoom ? (
+              onOpenMemberChat ? (
+                <button
+                  type="button"
+                  onClick={onOpenMemberChat}
+                  className="pixel-btn-surface min-h-[38px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
+                >
+                  <PixelChatNavIcon className="w-3.5 h-3.5" />
+                  <span>CHAT</span>
+                </button>
+              ) : null
+            ) : (
+              <button
+                type="button"
+                onClick={() => setTraitsOpen((prev) => !prev)}
+                aria-expanded={traitsOpen}
+                className={`min-h-[38px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] cursor-pointer shrink-0 ${
+                  traitsOpen
+                    ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                    : 'pixel-btn-surface'
+                }`}
+              >
+                <PixelSlidersIcon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">TEST TRAITS</span>
+                <span className="sm:hidden">TRAITS</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -666,7 +724,37 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         </div>
       </section>
 
-      {/* Bottom Tab Strip + Edge-to-Edge 3x2 Pixel Thumb Deck */}
+      {/* Scrollable Pixel Room Switcher */}
+      {switcherItems && switcherItems.length > 0 && onSelectRoom ? (
+        <nav
+          aria-label="Room switcher"
+          className="w-full shrink-0 bg-[#1d1b18] border-t-2 border-[#1d1b18] overflow-x-auto"
+        >
+          <div className="flex items-stretch gap-[2px] min-w-max">
+            {switcherItems.map((item) => {
+              const isActive = (activeRoomId ?? effectiveRoomKey) === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectRoom(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`min-h-[40px] px-3.5 flex items-center justify-center font-pixel-display text-[9px] tracking-wider uppercase whitespace-nowrap shrink-0 cursor-pointer select-none transition-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f6f2e8] ${
+                    isActive
+                      ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                      : 'bg-[#d5cdba] text-[#575045] hover:bg-[#eae4d3]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      ) : null}
+
+      {/* Bottom Tab Strip + Edge-to-Edge 3x2 Pixel Thumb Deck (Living Room only) */}
+      {!isMemberRoom && (
       <section
         aria-label="Pet deck controls"
         className={`w-full shrink-0 bg-[#f6f2e8] ${
@@ -788,18 +876,21 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             ))}
         </div>
       </section>
+      )}
 
-      <TestTraitsDrawer
-        isOpen={traitsOpen}
-        behavior={behavior}
-        voiceSize={voiceSize}
-        activeTestSound={activeTestSound}
-        onChangeBehavior={setBehavior}
-        onChangeVoiceSize={handleChangeVoiceSize}
-        onTestSound={handleTestSound}
-        onClose={() => setTraitsOpen(false)}
-        onBackToUploadSetup={onBackToUploadSetup}
-      />
+      {!isMemberRoom && (
+        <TestTraitsDrawer
+          isOpen={traitsOpen}
+          behavior={behavior}
+          voiceSize={voiceSize}
+          activeTestSound={activeTestSound}
+          onChangeBehavior={setBehavior}
+          onChangeVoiceSize={handleChangeVoiceSize}
+          onTestSound={handleTestSound}
+          onClose={() => setTraitsOpen(false)}
+          onBackToUploadSetup={onBackToUploadSetup}
+        />
+      )}
     </div>
   );
 };
