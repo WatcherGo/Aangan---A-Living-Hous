@@ -7,7 +7,72 @@ const FLOOR_TARGET_MAX_SIZE = 1.08;
 const WALL_TARGET_MAX_SIZE = 1.22;
 
 const _matrix = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
+
+function computeEdgeDistanceScale(
+  xs: number[],
+  ys: number[],
+  minX: number,
+  minY: number,
+  cropW: number,
+  cropH: number,
+): Float32Array {
+  const pw = cropW + 2;
+  const ph = cropH + 2;
+  const INF = 1e6;
+  const dist = new Float32Array(pw * ph);
+
+  for (let i = 0; i < xs.length; i++) {
+    const gx = xs[i] - minX + 1;
+    const gy = ys[i] - minY + 1;
+    dist[gy * pw + gx] = INF;
+  }
+
+  for (let y = 1; y < ph - 1; y++) {
+    for (let x = 1; x < pw - 1; x++) {
+      const idx = y * pw + x;
+      let d = dist[idx];
+      if (d === 0) continue;
+      d = Math.min(d, dist[(y - 1) * pw + x] + 3);
+      d = Math.min(d, dist[y * pw + (x - 1)] + 3);
+      d = Math.min(d, dist[(y - 1) * pw + (x - 1)] + 4);
+      d = Math.min(d, dist[(y - 1) * pw + (x + 1)] + 4);
+      dist[idx] = d;
+    }
+  }
+
+  let maxDist = 0;
+  for (let y = ph - 2; y >= 1; y--) {
+    for (let x = pw - 2; x >= 1; x--) {
+      const idx = y * pw + x;
+      let d = dist[idx];
+      if (d === 0) continue;
+      d = Math.min(d, dist[(y + 1) * pw + x] + 3);
+      d = Math.min(d, dist[y * pw + (x + 1)] + 3);
+      d = Math.min(d, dist[(y + 1) * pw + (x + 1)] + 4);
+      d = Math.min(d, dist[(y + 1) * pw + (x - 1)] + 4);
+      dist[idx] = d;
+      if (d > maxDist) maxDist = d;
+    }
+  }
+
+  const zScales = new Float32Array(xs.length);
+  const invMax = maxDist > 0 ? 1 / maxDist : 1;
+  const MIN_Z_SCALE = 0.22;
+
+  for (let i = 0; i < xs.length; i++) {
+    const gx = xs[i] - minX + 1;
+    const gy = ys[i] - minY + 1;
+    const norm = Math.min(1, dist[gy * pw + gx] * invMax);
+    const rounded = Math.sqrt(Math.max(0, 1 - (1 - norm) * (1 - norm)));
+    zScales[i] = MIN_Z_SCALE + (1 - MIN_Z_SCALE) * rounded;
+  }
+
+  return zScales;
+}
 
 export interface BuiltVoxelItem {
   mesh: THREE.InstancedMesh;
@@ -32,6 +97,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 export async function buildVoxelItemMesh(
   pngDataUrl: string,
   spot: ItemSpot,
+  options?: { maxDim?: number; targetSize?: number; roundedDepth?: boolean },
 ): Promise<BuiltVoxelItem> {
   const image = await loadImage(pngDataUrl);
   const srcW = image.naturalWidth || image.width;
@@ -40,9 +106,13 @@ export async function buildVoxelItemMesh(
     throw new Error('Item image has invalid dimensions.');
   }
 
-  const scale = Math.min(1, MAX_VOXEL_DIM / Math.max(srcW, srcH));
-  const w = Math.max(1, Math.min(MAX_VOXEL_DIM, Math.round(srcW * scale)));
-  const h = Math.max(1, Math.min(MAX_VOXEL_DIM, Math.round(srcH * scale)));
+  const maxDim =
+    options?.maxDim && Number.isFinite(options.maxDim)
+      ? Math.max(8, Math.min(96, Math.round(options.maxDim)))
+      : MAX_VOXEL_DIM;
+  const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+  const w = Math.max(1, Math.min(maxDim, Math.round(srcW * scale)));
+  const h = Math.max(1, Math.min(maxDim, Math.round(srcH * scale)));
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -94,7 +164,12 @@ export async function buildVoxelItemMesh(
   const cropW = maxX - minX + 1;
   const cropH = maxY - minY + 1;
   const isWall = spot === 'wall';
-  const targetMax = isWall ? WALL_TARGET_MAX_SIZE : FLOOR_TARGET_MAX_SIZE;
+  const targetMax =
+    options?.targetSize && Number.isFinite(options.targetSize) && options.targetSize > 0
+      ? options.targetSize
+      : isWall
+        ? WALL_TARGET_MAX_SIZE
+        : FLOOR_TARGET_MAX_SIZE;
   const voxelSize = targetMax / Math.max(cropW, cropH);
   // Chunky depth makes the item read as a solid 3D voxel object
   const depth = isWall ? voxelSize * 3.0 : Math.max(voxelSize * 5.0, targetMax * 0.18);
@@ -112,6 +187,10 @@ export async function buildVoxelItemMesh(
   const centerX = (minX + maxX) * 0.5;
   const centerY = (minY + maxY) * 0.5;
 
+  const zScales = options?.roundedDepth && !isWall
+    ? computeEdgeDistanceScale(xs, ys, minX, minY, cropW, cropH)
+    : null;
+
   for (let i = 0; i < count; i++) {
     const px = (xs[i] - centerX) * voxelSize;
     const py = isWall
@@ -119,7 +198,13 @@ export async function buildVoxelItemMesh(
       : (maxY - ys[i] + 0.5) * voxelSize;
     const pz = isWall ? depth * 0.5 : 0;
 
-    _matrix.makeTranslation(px, py, pz);
+    if (zScales) {
+      _pos.set(px, py, pz);
+      _scale.set(1, 1, zScales[i]);
+      _matrix.compose(_pos, _quat, _scale);
+    } else {
+      _matrix.makeTranslation(px, py, pz);
+    }
     mesh.setMatrixAt(i, _matrix);
 
     _color.setRGB(rs[i] / 255, gs[i] / 255, bs[i] / 255, THREE.SRGBColorSpace);

@@ -142,3 +142,80 @@ export async function cropImageManual(
     height: sh,
   };
 }
+
+/**
+ * Tightly crops a transparent PNG to the bounding box of its visible pixels.
+ */
+export async function cropTransparentPng(
+  pngDataUrl: string,
+  options: { alphaThreshold?: number; padding?: number } = {},
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const alphaThreshold = options.alphaThreshold ?? 20;
+  const padding = options.padding ?? 4;
+
+  const sourceImg = await loadImage(pngDataUrl);
+  const srcW = sourceImg.naturalWidth || sourceImg.width;
+  const srcH = sourceImg.naturalHeight || sourceImg.height;
+  if (srcW <= 0 || srcH <= 0) {
+    throw new Error('Cutout image dimensions are invalid.');
+  }
+
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = srcW;
+  workCanvas.height = srcH;
+  const workCtx = workCanvas.getContext('2d');
+  if (!workCtx) {
+    throw new Error('Canvas 2D context is unavailable.');
+  }
+
+  workCtx.clearRect(0, 0, srcW, srcH);
+  workCtx.drawImage(sourceImg, 0, 0, srcW, srcH);
+  const { data } = workCtx.getImageData(0, 0, srcW, srcH);
+
+  let minX = srcW;
+  let minY = srcH;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < srcH; y++) {
+    const rowOffset = y * srcW * 4;
+    for (let x = 0; x < srcW; x++) {
+      if (data[rowOffset + x * 4 + 3] > alphaThreshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    throw new Error('No foreground object was detected. Try manual crop.');
+  }
+
+  const cropX = Math.max(0, minX - padding);
+  const cropY = Math.max(0, minY - padding);
+  const cropW = Math.min(srcW - cropX, maxX - minX + 1 + padding * 2);
+  const cropH = Math.min(srcH - cropY, maxY - minY + 1 + padding * 2);
+
+  if (cropW < 8 || cropH < 8) {
+    throw new Error('Detected object was too small. Try manual crop.');
+  }
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = cropW;
+  outCanvas.height = cropH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) {
+    throw new Error('Output canvas context is unavailable.');
+  }
+
+  outCtx.clearRect(0, 0, cropW, cropH);
+  outCtx.drawImage(workCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+  return {
+    dataUrl: outCanvas.toDataURL('image/png'),
+    width: cropW,
+    height: cropH,
+  };
+}

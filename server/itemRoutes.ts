@@ -1,6 +1,10 @@
 import express, { Request, Response } from 'express';
 import multer from 'multer';
-import { createGeminiClient, formatGeminiError } from './geminiClient.ts';
+import {
+  createGeminiClient,
+  createInteractionWithFallback,
+  formatGeminiError,
+} from './geminiClient.ts';
 
 const ALLOWED_PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_SPOTS = ['wall', 'table', 'floor', 'shelf'] as const;
@@ -9,6 +13,8 @@ type ItemSpot = (typeof VALID_SPOTS)[number];
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB cap
 const MIN_POLYGON_POINTS = 20;
 const MAX_POLYGON_POINTS = 80;
+const MAX_MODEL_PARTS = 40;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -38,7 +44,7 @@ const ITEM_CUTOUT_SCHEMA = {
     polygon: {
       type: 'array',
       description:
-        'Ordered outline polygon around the single main foreground object only: 20 to 80 [y, x] integer pairs normalized from 0 to 1000 relative to the FULL image.',
+        'Ordered outline polygon around the single main foreground object only: 30 to 60 [y, x] integer pairs normalized from 0 to 1000 relative to the FULL image, following the full outline including the bottom base and both sides.',
       items: {
         type: 'array',
         items: { type: 'number' },
@@ -47,6 +53,102 @@ const ITEM_CUTOUT_SCHEMA = {
   },
   required: ['itemName', 'spot', 'box2d', 'polygon'],
 };
+
+const ITEM_MODEL_SCHEMA = {
+  type: 'object',
+  properties: {
+    itemName: {
+      type: 'string',
+      description: 'Short 1 to 4 word name of the single main object in the photo.',
+    },
+    spot: {
+      type: 'string',
+      enum: ['wall', 'table', 'floor', 'shelf'],
+      description: 'Most natural room placement spot for this object.',
+    },
+    parts: {
+      type: 'array',
+      description:
+        'Up to 40 primitive 3D parts (box or cylinder) composing the single main object, Y-up, resting on y=0.',
+      items: {
+        type: 'object',
+        properties: {
+          shape: {
+            type: 'string',
+            enum: ['box', 'cylinder'],
+          },
+          position: {
+            type: 'array',
+            items: { type: 'number' },
+            description: 'Center position [x, y, z] in units (Y-up, resting on y=0).',
+          },
+          size: {
+            type: 'array',
+            items: { type: 'number' },
+            description: 'Dimensions [widthX, heightY, depthZ], positive numbers.',
+          },
+          rotation: {
+            type: 'array',
+            items: { type: 'number' },
+            description: 'Euler rotation [rx, ry, rz] in degrees.',
+          },
+          color: {
+            type: 'string',
+            description: 'Hex color string formatted as #RRGGBB.',
+          },
+        },
+        required: ['shape', 'position', 'size', 'rotation', 'color'],
+      },
+    },
+  },
+  required: ['itemName', 'spot', 'parts'],
+};
+
+interface SanitizedModelPart {
+  shape: 'box' | 'cylinder';
+  position: [number, number, number];
+  size: [number, number, number];
+  rotation: [number, number, number];
+  color: string;
+}
+
+function toVec3(
+  raw: unknown,
+  min: number,
+  max: number,
+): [number, number, number] | null {
+  if (!Array.isArray(raw) || raw.length !== 3) return null;
+  const vals: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const n = raw[i];
+    if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+    vals.push(Math.max(min, Math.min(max, Number(n.toFixed(4)))));
+  }
+  return [vals[0], vals[1], vals[2]];
+}
+
+function sanitizeModelParts(raw: unknown): SanitizedModelPart[] {
+  if (!Array.isArray(raw)) return [];
+  const parts: SanitizedModelPart[] = [];
+  const limit = Math.min(raw.length, MAX_MODEL_PARTS);
+  for (let i = 0; i < limit; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const shape = obj.shape === 'box' || obj.shape === 'cylinder' ? obj.shape : null;
+    if (!shape) continue;
+
+    const position = toVec3(obj.position, -10, 10);
+    const size = toVec3(obj.size, 0.02, 10);
+    const rotation = toVec3(obj.rotation ?? [0, 0, 0], -360, 360);
+    const rawColor = typeof obj.color === 'string' ? obj.color.trim() : '';
+    const color = HEX_COLOR_RE.test(rawColor) ? rawColor.toUpperCase() : null;
+    if (!position || !size || !rotation || !color) continue;
+
+    parts.push({ shape, position, size, rotation, color });
+  }
+  return parts;
+}
 
 function hasValidImageMagicBytes(buffer: Buffer, mime: string): boolean {
   if (buffer.length < 12) return false;
@@ -234,38 +336,45 @@ export function createItemRouter() {
         const ai = createGeminiClient();
         base64Image = photoFile.buffer.toString('base64');
 
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          input: [
-            {
-              type: 'image',
-              mime_type: photoMime,
-              data: base64Image,
-            },
-            {
-              type: 'text',
-              text:
-                'Identify the single main household/decor object in this photo. ' +
-                'Return strictly valid JSON with: ' +
-                '1. itemName: short 1 to 4 word name. ' +
-                '2. spot: one of "wall", "table", "floor", or "shelf" for where it naturally goes in a room. ' +
-                '3. box2d: [y0, x0, y1, x1] integers normalized from 0 to 1000 tightly framing the main object. ' +
-                '4. polygon: an ordered closed outline of 20 to 80 [y, x] integer pairs (0..1000, relative to the FULL image) ' +
-                'tracing smoothly around ONLY the outer contour of the single main object. Do not include background or other objects.',
-            },
-          ],
-          system_instruction:
-            'You are a precise object segmentation assistant for a home room builder. Focus only on the single main foreground object and keep itemName concise.',
-          store: false,
-          generation_config: {
-            thinking_level: 'low',
-          },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: ITEM_CUTOUT_SCHEMA,
-          },
-        });
+        const geminiStartedAt = Date.now();
+        const { result: interaction, modelUsed } = await createInteractionWithFallback(
+          'gemini-4-hydrogen',
+          (model) =>
+            ai.interactions.create({
+              model,
+              input: [
+                {
+                  type: 'image',
+                  mime_type: photoMime,
+                  data: base64Image,
+                },
+                {
+                  type: 'text',
+                  text:
+                    'Identify the single main household/decor object in this photo. ' +
+                    'Return strictly valid JSON with: ' +
+                    '1. itemName: short 1 to 4 word name. ' +
+                    '2. spot: one of "wall", "table", "floor", or "shelf" for where it naturally goes in a room. ' +
+                    '3. box2d: [y0, x0, y1, x1] integers normalized from 0 to 1000 tightly framing the main object. ' +
+                    '4. polygon: an ordered closed outline of 30 to 60 [y, x] integer pairs (0..1000, relative to the FULL image). ' +
+                    'Follow the full outline including the bottom base and both sides, tracing smoothly around ONLY the outer contour of the single main object. Do not include background or other objects.',
+                },
+              ],
+              system_instruction:
+                'You are a precise object segmentation assistant for a home room builder. Focus only on the single main foreground object and keep itemName concise.',
+              store: false,
+              generation_config: {
+                thinking_level: 'low',
+              },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: ITEM_CUTOUT_SCHEMA,
+              },
+            }),
+          'item-cutout',
+        );
+        console.log(`[item-cutout] ${modelUsed} took ${Date.now() - geminiStartedAt}ms`);
 
         const rawText = interaction.output_text?.trim();
         if (!rawText) {
@@ -305,6 +414,133 @@ export function createItemRouter() {
       } catch (error) {
         const formatted = formatGeminiError(error);
         console.warn('[item-cutout] request failed:', formatted.statusCode, formatted.message);
+        res.status(formatted.statusCode).json({ error: formatted.message });
+      } finally {
+        base64Image = '';
+        zeroUploadedPhoto(req);
+      }
+    },
+  );
+
+  router.post(
+    '/model',
+    (req, res, next) => {
+      upload.single('photo')(req, res, (err) => {
+        if (err) {
+          zeroUploadedPhoto(req);
+          res.status(400).json({
+            error:
+              err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE'
+                ? 'Uploaded photo exceeds the 10 MB limit.'
+                : err.message || 'Invalid photo upload.',
+          });
+          return;
+        }
+        next();
+      });
+    },
+    async (req: Request, res: Response) => {
+      const photoFile = req.file;
+      let base64Image = '';
+
+      try {
+        if (!photoFile || photoFile.buffer.length === 0) {
+          res.status(400).json({ error: 'Please upload a photo of one item.' });
+          return;
+        }
+
+        const photoMime = photoFile.mimetype.split(';')[0].trim().toLowerCase();
+        if (!ALLOWED_PHOTO_MIMES.has(photoMime)) {
+          res.status(400).json({
+            error: 'Photo must be a valid JPEG, PNG, or WebP image.',
+          });
+          return;
+        }
+
+        if (!hasValidImageMagicBytes(photoFile.buffer, photoMime)) {
+          res.status(400).json({
+            error: 'Uploaded file contents do not match the image type.',
+          });
+          return;
+        }
+
+        const ai = createGeminiClient();
+        base64Image = photoFile.buffer.toString('base64');
+
+        const geminiStartedAt = Date.now();
+        const { result: interaction, modelUsed } = await createInteractionWithFallback(
+          'gemini-4-hydrogen',
+          (model) =>
+            ai.interactions.create({
+              model,
+              input: [
+                {
+                  type: 'image',
+                  mime_type: photoMime,
+                  data: base64Image,
+                },
+                {
+                  type: 'text',
+                  text:
+                    'Identify the single main household/decor object in this photo and reconstruct it as a clean 3D voxel-style primitive model. ' +
+                    'Ignore the background and other items. Return strictly valid JSON with: ' +
+                    '1. itemName: short 1 to 4 word name. ' +
+                    '2. spot: one of "wall", "table", "floor", or "shelf" for where it naturally goes in a room. ' +
+                    '3. parts: array of at most 40 parts capturing the real silhouette, proportions, and main colors. ' +
+                    'Each part has: shape ("box" or "cylinder"), position ([x, y, z] center, Y-up, object base resting near y=0), ' +
+                    'size ([widthX, heightY, depthZ], positive numbers), rotation ([rx, ry, rz] in degrees), and color ("#RRGGBB").',
+                },
+              ],
+              system_instruction:
+                'You are a precise 3D prop modeler for a cozy voxel room builder. Reconstruct only the single main object using clean, sturdy box and cylinder primitives.',
+              store: false,
+              generation_config: {
+                thinking_level: 'low',
+              },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: ITEM_MODEL_SCHEMA,
+              },
+            }),
+          'item-model',
+        );
+        console.log(`[item-model] ${modelUsed} took ${Date.now() - geminiStartedAt}ms`);
+
+        const rawText = interaction.output_text?.trim();
+        if (!rawText) {
+          res.status(502).json({
+            error: 'Gemini returned an empty model response for this photo.',
+          });
+          return;
+        }
+
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          res.status(502).json({
+            error: 'Could not parse 3D model JSON from Gemini.',
+          });
+          return;
+        }
+
+        const rawName = typeof parsed.itemName === 'string' ? parsed.itemName.trim() : '';
+        const itemName = rawName ? rawName.slice(0, 48) : 'Room item';
+        const spot = pickSpot(parsed.spot);
+        const parts = sanitizeModelParts(parsed.parts);
+
+        if (parts.length === 0) {
+          res.status(502).json({
+            error: 'Gemini returned no valid 3D parts for this photo.',
+          });
+          return;
+        }
+
+        res.json({ itemName, spot, parts });
+      } catch (error) {
+        const formatted = formatGeminiError(error);
+        console.warn('[item-model] request failed:', formatted.statusCode, formatted.message);
         res.status(formatted.statusCode).json({ error: formatted.message });
       } finally {
         base64Image = '';

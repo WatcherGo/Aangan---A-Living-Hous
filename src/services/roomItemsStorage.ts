@@ -1,4 +1,11 @@
-import { ITEM_SPOTS, ItemSpot, PlacedRoomItem } from '../types/itemCapture';
+import {
+  ITEM_SPOTS,
+  ItemSpot,
+  ItemVoiceStory,
+  PlacedRoomItem,
+  VoxelModelPart,
+} from '../types/itemCapture';
+import { sanitizeModelParts } from './itemService';
 
 const DB_NAME = 'aangan_items_db';
 const DB_VERSION = 1;
@@ -23,6 +30,24 @@ function sanitizePlacedItem(raw: unknown): PlacedRoomItem | null {
   const num = (v: unknown, fallback: number) =>
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 
+  const modelParts: VoxelModelPart[] = obj.modelParts ? sanitizeModelParts(obj.modelParts) : [];
+  const rawStory = obj.story && typeof obj.story === 'object' ? obj.story : null;
+  const transcript =
+    rawStory && typeof rawStory.transcript === 'string' ? rawStory.transcript.trim().slice(0, 1000) : '';
+  const story: ItemVoiceStory | undefined = transcript
+    ? {
+        transcript,
+        languageCode:
+          rawStory && typeof rawStory.languageCode === 'string' && rawStory.languageCode.trim()
+            ? rawStory.languageCode.trim().slice(0, 24)
+            : 'unknown',
+        recordedAtIso:
+          rawStory && typeof rawStory.recordedAtIso === 'string' && rawStory.recordedAtIso.trim()
+            ? rawStory.recordedAtIso
+            : new Date().toISOString(),
+      }
+    : undefined;
+
   return {
     id,
     roomId,
@@ -32,6 +57,8 @@ function sanitizePlacedItem(raw: unknown): PlacedRoomItem | null {
         : 'Room item',
     spot: isValidSpot(obj.spot) ? obj.spot : 'floor',
     pngDataUrl,
+    ...(modelParts.length > 0 ? { modelParts } : {}),
+    ...(story ? { story } : {}),
     x: num(obj.x, 0),
     y: num(obj.y, 0.04),
     z: num(obj.z, 0),
@@ -103,6 +130,48 @@ export async function savePlacedItem(item: PlacedRoomItem): Promise<void> {
     tx.onerror = () => {
       db.close();
       reject(tx.error ?? new Error('Failed to save room item.'));
+    };
+  });
+}
+
+export async function updatePlacedItemStory(
+  id: string,
+  story: ItemVoiceStory,
+): Promise<PlacedRoomItem | null> {
+  const safeId = id.trim().slice(0, 64);
+  const transcript = story.transcript.trim().slice(0, 1000);
+  if (!safeId || !transcript) return null;
+
+  const db = await openItemsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const getReq = store.get(safeId);
+    let updated: PlacedRoomItem | null = null;
+
+    getReq.onsuccess = () => {
+      const existing = sanitizePlacedItem(getReq.result);
+      if (!existing) return;
+      updated = sanitizePlacedItem({
+        ...existing,
+        story: {
+          transcript,
+          languageCode: story.languageCode.trim().slice(0, 24) || 'unknown',
+          recordedAtIso: story.recordedAtIso || new Date().toISOString(),
+        },
+      });
+      if (updated) {
+        store.put(updated);
+      }
+    };
+
+    tx.oncomplete = () => {
+      db.close();
+      resolve(updated);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to save item story.'));
     };
   });
 }

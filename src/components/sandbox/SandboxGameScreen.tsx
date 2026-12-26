@@ -36,8 +36,12 @@ import {
   recordHabitEvent,
   sanitizeAppearanceParams,
 } from '../../services/storage';
-import { RoomColorOverrides } from '../../types/family';
-import { PlacedRoomItem } from '../../types/itemCapture';
+import {
+  DEFAULT_HUMAN_TRAITS,
+  HumanAppearanceTraits,
+  RoomColorOverrides,
+} from '../../types/family';
+import { ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
 import { SandboxActionId, SavedPet } from '../../types/pet';
 import { DogSoundType, retroAudio } from '../../utils/retroAudio';
 import {
@@ -81,6 +85,8 @@ import {
   SoundTestEvent,
   WeatherMode,
 } from './SandboxRoomCanvas';
+import { AvatarSetupPanel } from './AvatarSetupPanel';
+import { ItemStoryPanel } from './ItemStoryPanel';
 import { TestTraitsDrawer } from './TestTraitsDrawer';
 
 const VALID_QUIRKS: readonly QuirkId[] = [
@@ -127,6 +133,10 @@ interface SandboxGameScreenProps {
   onPlaceOnFloor?: (x: number, y: number, z: number) => void;
   onCancelPlacement?: () => void;
   onDeletePlacedItem?: (id: string) => void;
+  onSaveItemStory?: (id: string, story: ItemVoiceStory) => void;
+  memberAvatarTraits?: HumanAppearanceTraits | null;
+  onSaveMemberAvatar?: (traits: HumanAppearanceTraits) => Promise<void> | void;
+  onDeleteMemberAvatar?: () => Promise<void> | void;
 }
 
 const DECK_TABS: { id: DeckTabId; label: string }[] = [
@@ -172,9 +182,32 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onPlaceOnFloor,
   onCancelPlacement,
   onDeletePlacedItem,
+  onSaveItemStory,
+  memberAvatarTraits = null,
+  onSaveMemberAvatar,
+  onDeleteMemberAvatar,
 }) => {
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [avatarPanelOpen, setAvatarPanelOpen] = useState(false);
+  const [avatarDraftPreview, setAvatarDraftPreview] = useState<HumanAppearanceTraits | null>(null);
+
+  useEffect(() => {
+    if (pendingItemName) {
+      setSelectedItemId(null);
+    }
+  }, [pendingItemName]);
+
+  useEffect(() => {
+    if (selectedItemId && !placedItems.some((item) => item.id === selectedItemId)) {
+      setSelectedItemId(null);
+    }
+  }, [placedItems, selectedItemId]);
+
+  const selectedItem = selectedItemId
+    ? placedItems.find((item) => item.id === selectedItemId) ?? null
+    : null;
   const [behavior, setBehavior] = useState<SandboxBehaviorConfig>(() =>
     activePet
       ? mapBehaviorToSandbox(activePet)
@@ -616,6 +649,10 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           roomKey={effectiveRoomKey}
           showPet={!isMemberRoom}
           roomColorOverrides={roomColorOverrides}
+          memberAvatarTraits={
+            isMemberRoom ? (avatarDraftPreview ?? memberAvatarTraits) : null
+          }
+          avatarFocus={avatarPanelOpen && isMemberRoom}
           behavior={behavior}
           customization={customization}
           habitHistory={habitHistory}
@@ -632,6 +669,10 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           placedItems={placedItems}
           placementActive={Boolean(pendingItemName)}
           onPlaceOnFloor={onPlaceOnFloor}
+          onSelectPlacedItem={(itemId) => {
+            setItemsPanelOpen(false);
+            setSelectedItemId(itemId);
+          }}
         />
 
         {/* Minimal Floating Top Bar */}
@@ -702,16 +743,43 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             </button>
 
             {isMemberRoom ? (
-              onOpenMemberChat ? (
-                <button
-                  type="button"
-                  onClick={onOpenMemberChat}
-                  className="pixel-btn-surface min-h-[38px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
-                >
-                  <PixelChatNavIcon className="w-3.5 h-3.5" />
-                  <span>CHAT</span>
-                </button>
-              ) : null
+              <>
+                {onSaveMemberAvatar ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedItemId(null);
+                      setItemsPanelOpen(false);
+                      const nextOpen = !avatarPanelOpen;
+                      setAvatarPanelOpen(nextOpen);
+                      if (nextOpen) {
+                        setAvatarDraftPreview(
+                          memberAvatarTraits ? { ...memberAvatarTraits } : { ...DEFAULT_HUMAN_TRAITS },
+                        );
+                      } else {
+                        setAvatarDraftPreview(null);
+                      }
+                    }}
+                    className={`min-h-[38px] px-2.5 flex items-center border-2 border-[#1d1b18] font-pixel-display text-[9px] cursor-pointer shrink-0 whitespace-nowrap ${
+                      avatarPanelOpen
+                        ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                        : 'pixel-btn-surface text-[#1d1b18]'
+                    }`}
+                  >
+                    AVATAR
+                  </button>
+                ) : null}
+                {onOpenMemberChat ? (
+                  <button
+                    type="button"
+                    onClick={onOpenMemberChat}
+                    className="pixel-btn-surface min-h-[38px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
+                  >
+                    <PixelChatNavIcon className="w-3.5 h-3.5" />
+                    <span>CHAT</span>
+                  </button>
+                ) : null}
+              </>
             ) : (
               <button
                 type="button"
@@ -754,6 +822,34 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               </button>
             ) : null}
           </div>
+        ) : avatarPanelOpen && isMemberRoom && onSaveMemberAvatar && onDeleteMemberAvatar ? (
+          <AvatarSetupPanel
+            memberName={roomOwnerName ?? 'MEMBER'}
+            initialTraits={memberAvatarTraits}
+            onChangePreview={setAvatarDraftPreview}
+            onSave={async (traits) => {
+              await onSaveMemberAvatar(traits);
+              setAvatarDraftPreview(null);
+            }}
+            onDelete={async () => {
+              await onDeleteMemberAvatar();
+              setAvatarDraftPreview(null);
+            }}
+            onClose={() => {
+              setAvatarDraftPreview(null);
+              setAvatarPanelOpen(false);
+            }}
+          />
+        ) : selectedItem && onDeletePlacedItem && onSaveItemStory ? (
+          <ItemStoryPanel
+            item={selectedItem}
+            onClose={() => setSelectedItemId(null)}
+            onSaveStory={onSaveItemStory}
+            onDeleteItem={(id) => {
+              onDeletePlacedItem(id);
+              setSelectedItemId(null);
+            }}
+          />
         ) : placedItems.length > 0 && onDeletePlacedItem ? (
           <div className="absolute bottom-2 right-3 z-20 flex flex-col items-end gap-1.5">
             {itemsPanelOpen ? (
@@ -763,9 +859,16 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                     key={item.id}
                     className="flex items-center justify-between gap-2 bg-white border border-[#1d1b18] px-2 py-1"
                   >
-                    <span className="font-pixel-body text-base leading-none text-[#1d1b18] truncate">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setItemsPanelOpen(false);
+                        setSelectedItemId(item.id);
+                      }}
+                      className="font-pixel-body text-base leading-none text-[#1d1b18] truncate text-left flex-1 cursor-pointer"
+                    >
                       {item.name}
-                    </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => onDeletePlacedItem(item.id)}

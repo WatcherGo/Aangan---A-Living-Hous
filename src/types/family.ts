@@ -151,3 +151,53 @@ export const DEFAULT_PET_MEMBER: FamilyMember = {
   defaultLanguageCode: 'en-IN',
   voiceSpeaker: 'shubh',
 };
+
+export const GENDERS = ['man', 'woman'] as const;
+export type Gender = (typeof GENDERS)[number];
+
+export const HEIGHT_STYLES = ['short', 'medium', 'tall'] as const;
+export type HeightStyle = (typeof HEIGHT_STYLES)[number];
+
+export const FACE_SHAPES = ['round', 'oval', 'square'] as const;
+export type FaceShape = (typeof FACE_SHAPES)[number];
+
+export const HAIR_STYLES = ['short', 'long', 'bun'] as const;
+export type HairStyle = (typeof HAIR_STYLES)[number];
+
+export const HAIR_COLORS = ['#1D1B18', '#4A2E1B', '#7A5230', '#B8B0A6'] as const;
+export const SKIN_TONES = ['#F2CEB1', '#D9A478', '#B3774B', '#78492C'] as const;
+
+export const WOMAN_OUTFIT_STYLES = ['saree', 'kurti'] as const;
+export const MAN_OUTFIT_STYLES = ['kurta', 'shirt-pants'] as const;
+export const OUTFIT_STYLES = ['saree', 'kurti', 'kurta', 'shirt-pants'] as const;
+export type OutfitStyle = (typeof OUTFIT_STYLES)[number];
+
+export const DRESS_COLORS = ['#C65A45', '#3D6B8E', '#3E7C67', '#D9822B'] as const;
+
+export interface HumanAppearanceTraits {
+  gender: Gender;
+  height: HeightStyle;
+  faceShape: FaceShape;
+  hairStyle: HairStyle;
+  hairColor: string;
+  skinTone: string;
+  outfitStyle: OutfitStyle;
+  dressColor: string;
+}
+
+export interface SavedHumanAvatar {
+  memberId: string;
+  traits: HumanAppearanceTraits;
+  updatedAtIso: string;
+}
+
+export const DEFAULT_HUMAN_TRAITS: HumanAppearanceTraits = {
+  gender: 'woman',
+  height: 'medium',
+  faceShape: 'oval',
+  hairStyle: 'long',
+  hairColor: HAIR_COLORS[0],
+  skinTone: SKIN_TONES[1],
+  outfitStyle: 'saree',
+  dressColor: DRESS_COLORS[0],
+};

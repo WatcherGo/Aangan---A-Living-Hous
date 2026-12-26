@@ -1,6 +1,6 @@
 {
   "name": "PixelPet",
   "description": "Turn your real pet into a personalized Tamagotchi-style pixel companion from photos and a short video clip.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

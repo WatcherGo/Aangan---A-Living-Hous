@@ -52,8 +52,8 @@ export function clampToOpenFloor(x: number, z: number): { x: number; z: number }
       }
     }
 
-    // Keep clear of side table + lamp + bookshelf along back wall
-    if (cz < -2.12 && cx > -1.15 && cx < 1.3) {
+    // Keep clear of side table + lamp + bookshelf / TV credenza along back wall
+    if (cz < -2.12 && cx > -1.15 && cx < 1.78) {
       cz = -2.12;
     }
 
@@ -141,8 +141,8 @@ export function bounceInOpenFloor(
       }
     }
 
-    // Back wall side table + bookshelf
-    if (bz < -2.12 && bx > -1.15 && bx < 1.3) {
+    // Back wall side table + bookshelf / TV credenza
+    if (bz < -2.12 && bx > -1.15 && bx < 1.78) {
       bz = -2.12;
       bvz = Math.abs(bvz) * 0.82;
     }

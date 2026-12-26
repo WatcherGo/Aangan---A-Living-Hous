@@ -46,11 +46,15 @@ export async function translateAndSpeakMessage(params: {
 
 export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAudioResult> {
   const formData = new FormData();
-  const ext = audioBlob.type.includes('mp4')
-    ? 'm4a'
-    : audioBlob.type.includes('ogg')
-      ? 'ogg'
-      : 'webm';
+  const ext = audioBlob.type.includes('wav')
+    ? 'wav'
+    : audioBlob.type.includes('mpeg') || audioBlob.type.includes('mp3')
+      ? 'mp3'
+      : audioBlob.type.includes('mp4') || audioBlob.type.includes('m4a')
+        ? 'm4a'
+        : audioBlob.type.includes('ogg')
+          ? 'ogg'
+          : 'webm';
   formData.append('audio', audioBlob, `voice-note.${ext}`);
 
   const response = await fetch('/api/sarvam/transcribe', {

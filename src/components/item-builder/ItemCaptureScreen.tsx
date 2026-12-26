@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { requestItemCutout } from '../../services/itemService';
 import {
   CropRect,
   CutoutPreviewImage,
@@ -8,11 +7,8 @@ import {
   PendingItemPlacement,
   PlacedRoomItem,
 } from '../../types/itemCapture';
-import {
-  applyPolygonCutout,
-  box2dToCropRect,
-  cropImageManual,
-} from '../../utils/itemMask';
+import { cropImageManual } from '../../utils/itemMask';
+import { BgRemovalProgress, removeBackgroundLocal } from '../../utils/localBgRemoval';
 import { PixelTrashIcon } from '../pixel/PixelIcons';
 import { ItemCropCanvas } from './ItemCropCanvas';
 import { ItemPhotoDropzone } from './ItemPhotoDropzone';
@@ -42,115 +38,93 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
 }) => {
   const [photo, setPhoto] = useState<LoadedItemPhoto | null>(null);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
-  const [detecting, setDetecting] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [progress, setProgress] = useState<BgRemovalProgress>({
+    label: 'LOADING CUTOUT MODEL...',
+    percent: null,
+  });
   const [applyingCrop, setApplyingCrop] = useState(false);
 
   const [itemName, setItemName] = useState('');
   const [spot, setSpot] = useState<ItemSpot>('floor');
-  const [detectedBox, setDetectedBox] = useState<[number, number, number, number] | null>(null);
   const [cutout, setCutout] = useState<CutoutPreviewImage | null>(null);
   const [cropOpen, setCropOpen] = useState(false);
   const [roomPickerOpen, setRoomPickerOpen] = useState(false);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
-  const [cutoutFailed, setCutoutFailed] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
 
-  const cutoutAbortRef = useRef<AbortController | null>(null);
-
-  const cancelInFlightCutout = useCallback(() => {
-    if (cutoutAbortRef.current) {
-      cutoutAbortRef.current.abort();
-      cutoutAbortRef.current = null;
-    }
-  }, []);
+  const runIdRef = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    return () => cancelInFlightCutout();
-  }, [cancelInFlightCutout]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runIdRef.current += 1;
+    };
+  }, []);
 
-  const clearDetection = useCallback(() => {
-    cancelInFlightCutout();
+  const cancelInFlight = useCallback(() => {
+    runIdRef.current += 1;
+  }, []);
+
+  const clearCutoutState = useCallback(() => {
+    cancelInFlight();
     setItemName('');
     setSpot('floor');
-    setDetectedBox(null);
     setCutout(null);
     setCropOpen(false);
     setRoomPickerOpen(false);
     setErrorMessage(null);
-    setNoticeMessage(null);
-    setCutoutFailed(false);
-  }, [cancelInFlightCutout]);
+    setActionFailed(false);
+    setProcessing(false);
+    setProgress({ label: 'LOADING CUTOUT MODEL...', percent: null });
+  }, [cancelInFlight]);
 
-  const runCutout = useCallback(
+  const runLocalCutout = useCallback(
     async (targetPhoto: LoadedItemPhoto) => {
-      cancelInFlightCutout();
-      const controller = new AbortController();
-      cutoutAbortRef.current = controller;
+      const currentRunId = runIdRef.current + 1;
+      runIdRef.current = currentRunId;
 
-      setDetecting(true);
+      setProcessing(true);
+      setProgress({ label: 'LOADING CUTOUT MODEL...', percent: null });
       setErrorMessage(null);
-      setNoticeMessage(null);
       setCutout(null);
       setCropOpen(false);
       setRoomPickerOpen(false);
-      setCutoutFailed(false);
+      setActionFailed(false);
 
       try {
-        const result = await requestItemCutout(
-          targetPhoto.dataUrl,
-          targetPhoto.originalName,
-          controller.signal,
-        );
-        if (controller.signal.aborted) return;
+        const result = await removeBackgroundLocal(targetPhoto.dataUrl, (next) => {
+          if (mountedRef.current && runIdRef.current === currentRunId) {
+            setProgress(next);
+          }
+        });
+        if (!mountedRef.current || runIdRef.current !== currentRunId) return;
 
-        setItemName(result.itemName);
-        setSpot(result.spot);
-        setDetectedBox(result.box2d);
-
-        if (!result.polygon) {
-          const reason =
-            result.maskError || 'Outline polygon was missing from the response.';
-          console.warn('[item-cutout] fallback to manual crop:', reason);
-          setNoticeMessage(`${reason} Crop manually or retry.`);
-          setCutoutFailed(true);
-          return;
-        }
-
-        try {
-          const clipped = await applyPolygonCutout(targetPhoto.dataUrl, result.polygon);
-          if (controller.signal.aborted) return;
-          setCutout({
-            dataUrl: clipped.dataUrl,
-            width: clipped.width,
-            height: clipped.height,
-            source: 'polygon',
-          });
-        } catch (clipErr) {
-          if (controller.signal.aborted) return;
-          const reason =
-            clipErr instanceof Error
-              ? clipErr.message
-              : 'Could not clip the image with the returned outline.';
-          console.warn('[item-cutout] fallback to manual crop:', reason);
-          setNoticeMessage(`${reason} Crop manually or retry.`);
-          setCutoutFailed(true);
-        }
+        setCutout({
+          dataUrl: result.dataUrl,
+          width: result.width,
+          height: result.height,
+          source: 'polygon',
+        });
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (!mountedRef.current || runIdRef.current !== currentRunId) return;
         const reason =
-          err instanceof Error ? err.message : 'Item detection request failed.';
-        console.warn('[item-cutout] request failed:', reason);
+          err instanceof Error
+            ? err.message
+            : 'In-browser background removal failed. Use manual crop.';
+        console.warn('[local-cutout] failed:', reason);
         setErrorMessage(reason);
-        setCutoutFailed(true);
+        setActionFailed(true);
       } finally {
-        if (cutoutAbortRef.current === controller) {
-          cutoutAbortRef.current = null;
-          setDetecting(false);
+        if (mountedRef.current && runIdRef.current === currentRunId) {
+          setProcessing(false);
         }
       }
     },
-    [cancelInFlightCutout],
+    [],
   );
 
   const handleEmptySelection = useCallback(() => {
@@ -160,15 +134,16 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
 
   const handleFileSelected = useCallback(
     async (file: File) => {
-      clearDetection();
+      clearCutoutState();
       setLoadingPhoto(true);
       try {
         const loaded = await loadItemPhotoFile(file);
+        if (!mountedRef.current) return;
         setPhoto(loaded);
         setLoadingPhoto(false);
-        // Automatically run cutout right after upload
-        void runCutout(loaded);
+        void runLocalCutout(loaded);
       } catch (err) {
+        if (!mountedRef.current) return;
         const reason =
           err instanceof Error ? err.message : 'Unable to load the selected photo.';
         console.warn('[item-upload] failed:', reason);
@@ -176,13 +151,13 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
         setLoadingPhoto(false);
       }
     },
-    [clearDetection, runCutout],
+    [clearCutoutState, runLocalCutout],
   );
 
   // Allow Ctrl+V / clipboard paste while BUILD is open
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (loadingPhoto || detecting) return;
+      if (loadingPhoto || processing) return;
       const items = event.clipboardData?.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
@@ -199,7 +174,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [detecting, handleFileSelected, loadingPhoto]);
+  }, [handleFileSelected, loadingPhoto, processing]);
 
   const handleRetakeClick = (event: React.MouseEvent<HTMLInputElement>) => {
     event.currentTarget.value = '';
@@ -216,7 +191,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
 
   const handleRemovePhoto = () => {
     setPhoto(null);
-    clearDetection();
+    clearCutoutState();
   };
 
   const handleApplyManualCrop = async (crop: CropRect) => {
@@ -233,12 +208,8 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
         height: cropped.height,
         source: 'manual-crop',
       });
-      if (!itemName) {
-        setItemName('Room item');
-      }
       setCropOpen(false);
-      setNoticeMessage(null);
-      setCutoutFailed(false);
+      setActionFailed(false);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to crop selected image.',
@@ -249,9 +220,14 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   };
 
   const handleSkipToCrop = () => {
-    cancelInFlightCutout();
-    setDetecting(false);
+    cancelInFlight();
+    setProcessing(false);
     setCropOpen(true);
+  };
+
+  const handleRetry = () => {
+    if (!photo) return;
+    void runLocalCutout(photo);
   };
 
   const handlePickRoom = (roomId: string) => {
@@ -266,9 +242,8 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   };
 
   const roomLabelMap = new Map(rooms.map((r) => [r.id, r.label]));
-  const busy = loadingPhoto || detecting;
+  const busy = loadingPhoto || processing;
   const activeStep = cutout ? 3 : photo ? 2 : 1;
-  const initialCropRect = detectedBox ? box2dToCropRect(detectedBox) : DEFAULT_CROP;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col p-3 gap-3 overflow-y-auto">
@@ -285,7 +260,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
         <div className="grid grid-cols-3 gap-[2px] bg-[#1d1b18] p-[2px]">
           {[
             { step: 1, label: '1. PHOTO' },
-            { step: 2, label: '2. CUT OUT' },
+            { step: 2, label: '2. CUTOUT' },
             { step: 3, label: '3. PLACE' },
           ].map(({ step, label }) => {
             const active = activeStep === step;
@@ -317,15 +292,6 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
         </div>
       ) : null}
 
-      {noticeMessage ? (
-        <div
-          role="status"
-          className="bg-[#f4b41b] text-[#1d1b18] border-2 border-[#1d1b18] px-3 py-2 font-pixel-body text-lg leading-tight shrink-0"
-        >
-          {noticeMessage}
-        </div>
-      ) : null}
-
       {!photo ? (
         <ItemPhotoDropzone
           disabled={busy}
@@ -336,7 +302,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
       ) : cropOpen ? (
         <ItemCropCanvas
           photoDataUrl={photo.dataUrl}
-          initialCrop={initialCropRect}
+          initialCrop={DEFAULT_CROP}
           applying={applyingCrop}
           onApplyCrop={handleApplyManualCrop}
           onCancel={cutout ? () => setCropOpen(false) : undefined}
@@ -364,24 +330,34 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
               </div>
             ) : null}
 
-            {detecting ? (
-              <div className="bg-[#eae4d3] border-2 border-[#1d1b18] px-3 py-2 flex items-center justify-between gap-2">
-                <span className="font-pixel-display text-[9px] text-[#1d1b18]">
-                  CUTTING OUT (MAX 30S)...
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSkipToCrop}
-                  className="pixel-btn-surface min-h-[32px] px-2.5 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
-                >
-                  CROP
-                </button>
+            {processing ? (
+              <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel-display text-[8px] text-[#1d1b18] truncate">
+                    {progress.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSkipToCrop}
+                    className="pixel-btn-surface min-h-[30px] px-2.5 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
+                  >
+                    CROP
+                  </button>
+                </div>
+                <div className="w-full h-3 bg-white border-2 border-[#1d1b18] overflow-hidden">
+                  <div
+                    className="h-full bg-[#3f7a4c]"
+                    style={{
+                      width: `${progress.percent !== null ? progress.percent : 15}%`,
+                    }}
+                  />
+                </div>
               </div>
-            ) : cutoutFailed ? (
+            ) : actionFailed ? (
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => void runCutout(photo)}
+                  onClick={handleRetry}
                   className="pixel-btn-primary min-h-[44px] font-pixel-display text-[10px] cursor-pointer"
                 >
                   RETRY
@@ -426,18 +402,17 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
             </div>
           </div>
 
-          {/* Transparent Cutout Preview + PLACE Flow */}
+          {/* Ready PNG Cutout Preview + Name + Spot + PLACE */}
           {cutout ? (
             <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-3 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-pixel-display text-[9px] text-[#1d1b18]">
-                  PNG PREVIEW ({cutout.source === 'polygon' ? 'AUTO' : 'CROP'})
+                  CUTOUT PREVIEW ({cutout.source === 'manual-crop' ? 'CROP' : 'AUTO'})
                 </span>
                 <span className="font-pixel-body text-base leading-none text-[#575045]">
                   {cutout.width}x{cutout.height}
                 </span>
               </div>
-
               <div className="border-2 border-[#1d1b18] min-h-[180px] max-h-[260px] p-3 flex items-center justify-center bg-[#f6f2e8] bg-[linear-gradient(45deg,#d5cdba_25%,transparent_25%),linear-gradient(-45deg,#d5cdba_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#d5cdba_75%),linear-gradient(-45deg,transparent_75%,#d5cdba_75%)] bg-[length:16px_16px] bg-[position:0_0,0_8px,8px_-8px,-8px_0]">
                 <img
                   src={cutout.dataUrl}
@@ -447,14 +422,19 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
               </div>
 
               <div className="flex flex-col gap-2">
-                <div>
+                <label className="block">
                   <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
                     ITEM NAME
                   </span>
-                  <div className="bg-white border-2 border-[#1d1b18] px-2.5 py-1.5 font-pixel-body text-xl leading-none text-[#1d1b18]">
-                    {itemName || 'Room item'}
-                  </div>
-                </div>
+                  <input
+                    type="text"
+                    value={itemName}
+                    onChange={(event) => setItemName(event.target.value)}
+                    placeholder="e.g. Ceramic vase"
+                    maxLength={48}
+                    className="w-full bg-white border-2 border-[#1d1b18] px-2.5 py-1.5 font-pixel-body text-xl leading-none text-[#1d1b18] placeholder:text-[#8b8273]"
+                  />
+                </label>
 
                 <div>
                   <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
@@ -493,7 +473,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void runCutout(photo)}
+                  onClick={handleRetry}
                   className="pixel-btn-surface min-h-[46px] px-3 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer"
                 >
                   RETRY
@@ -553,6 +533,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                   </div>
                   <div className="font-pixel-display text-[7px] text-[#575045] uppercase mt-1 truncate">
                     {roomLabelMap.get(item.roomId) ?? item.roomId} · {item.spot}
+                    {item.modelParts ? ' · 3D' : ''}
                   </div>
                 </div>
                 <button

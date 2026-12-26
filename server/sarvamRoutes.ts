@@ -220,11 +220,13 @@ export function createSarvamRouter() {
 
         const extension = mime.includes('wav')
           ? 'wav'
-          : mime.includes('mp4') || mime.includes('m4a')
-            ? 'm4a'
-            : mime.includes('ogg')
-              ? 'ogg'
-              : 'webm';
+          : mime.includes('mpeg') || mime.includes('mp3')
+            ? 'mp3'
+            : mime.includes('mp4') || mime.includes('m4a')
+              ? 'm4a'
+              : mime.includes('ogg')
+                ? 'ogg'
+                : 'webm';
 
         const formData = new FormData();
         const blob = new Blob([new Uint8Array(audioFile.buffer)], { type: mime });

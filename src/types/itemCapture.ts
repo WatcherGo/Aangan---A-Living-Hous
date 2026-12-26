@@ -26,12 +26,36 @@ export interface CutoutPreviewImage {
   source: 'polygon' | 'manual-crop';
 }
 
+export type VoxelPartShape = 'box' | 'cylinder';
+
+export interface VoxelModelPart {
+  shape: VoxelPartShape;
+  position: [number, number, number];
+  size: [number, number, number];
+  rotation: [number, number, number]; // degrees
+  color: string; // #RRGGBB
+}
+
+export interface ItemModelResponse {
+  itemName: string;
+  spot: ItemSpot;
+  parts: VoxelModelPart[];
+}
+
+export interface ItemVoiceStory {
+  transcript: string;
+  languageCode: string;
+  recordedAtIso: string;
+}
+
 export interface PlacedRoomItem {
   id: string;
   roomId: string;
   name: string;
   spot: ItemSpot;
   pngDataUrl: string;
+  modelParts?: VoxelModelPart[];
+  story?: ItemVoiceStory;
   x: number;
   y: number;
   z: number;
@@ -43,4 +67,5 @@ export interface PendingItemPlacement {
   name: string;
   spot: ItemSpot;
   pngDataUrl: string;
+  modelParts?: VoxelModelPart[];
 }

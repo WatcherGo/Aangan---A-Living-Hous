@@ -12,6 +12,7 @@ import {
   WallStyle,
 } from '../../../types/customization';
 import { RoomColorOverrides } from '../../../types/family';
+import { buildLivingRoomDetails } from './voxelLivingRoomDetails';
 import { VoxelResourceTracker } from './voxelMaterials';
 import { createVoxelPixelTextures } from './voxelPixelTextures';
 
@@ -40,6 +41,7 @@ export interface VoxelRoomRefs {
   windowSpot: THREE.Vector3;
   rugSpot: THREE.Vector3;
   applyDecorAndHouse: (decor: DecorCustomization, house: HouseCustomization) => void;
+  updateDetails?: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
 }
 
 const WALL_PALETTES: Record<
@@ -380,16 +382,19 @@ export function buildVoxelRoom(
     addBlock(rugRootGroup, 0.12, 0.014, 0.14, rugX + 1.23, 0.047, fz, rugCreamMat, false, true);
   }
 
+  const isLivingRoom = !colorOverrides;
   const rugStripesGroup = new THREE.Group();
   addBlock(rugStripesGroup, 2.35, 0.02, 1.85, rugX, 0.05, rugZ, rugBorderMat, false, true);
   addBlock(rugStripesGroup, 2.05, 0.02, 1.55, rugX, 0.06, rugZ, rugCreamMat, false, true);
   addBlock(rugStripesGroup, 1.75, 0.02, 1.25, rugX, 0.07, rugZ, rugCenterMat, false, true);
-  // Crisp corner pixel diamond weaves
-  addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX - 0.72, 0.08, rugZ - 0.48, rugCreamMat, false, true);
-  addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX + 0.72, 0.08, rugZ - 0.48, rugCreamMat, false, true);
-  addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX - 0.72, 0.08, rugZ + 0.48, rugCreamMat, false, true);
-  addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX + 0.72, 0.08, rugZ + 0.48, rugCreamMat, false, true);
-  addBlock(rugStripesGroup, 0.38, 0.012, 0.26, rugX, 0.08, rugZ, rugBorderMat, false, true);
+  if (!isLivingRoom) {
+    // Keep member rooms' original rug center weave untouched
+    addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX - 0.72, 0.08, rugZ - 0.48, rugCreamMat, false, true);
+    addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX + 0.72, 0.08, rugZ - 0.48, rugCreamMat, false, true);
+    addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX - 0.72, 0.08, rugZ + 0.48, rugCreamMat, false, true);
+    addBlock(rugStripesGroup, 0.14, 0.012, 0.14, rugX + 0.72, 0.08, rugZ + 0.48, rugCreamMat, false, true);
+    addBlock(rugStripesGroup, 0.38, 0.012, 0.26, rugX, 0.08, rugZ, rugBorderMat, false, true);
+  }
   rugRootGroup.add(rugStripesGroup);
 
   const rugCheckerGroup = new THREE.Group();
@@ -473,6 +478,7 @@ export function buildVoxelRoom(
   bedCushionGroup.add(pillowTwinGroup);
 
   bedGroup.add(bedCushionGroup);
+  bedGroup.visible = !isLivingRoom;
   roomGroup.add(bedGroup);
 
   // 6. Side Table (with Drawer + Knob) + Clickable Voxel Lamp
@@ -525,6 +531,7 @@ export function buildVoxelRoom(
   addBlock(shelfGroup, 0.42, 0.09, 0.26, -0.22, 0.16, 0.09, bookBlueMat);
   addBlock(shelfGroup, 0.36, 0.08, 0.24, -0.22, 0.245, 0.09, bookRedMat);
   addBlock(shelfGroup, 0.16, 0.16, 0.16, 0.28, 0.2, 0.09, bookGoldMat);
+  shelfGroup.visible = !isLivingRoom;
   roomGroup.add(shelfGroup);
 
   const posterGroup = new THREE.Group();
@@ -577,6 +584,7 @@ export function buildVoxelRoom(
   posterNightGroup.visible = false;
   posterGroup.add(posterNightGroup);
 
+  posterGroup.visible = !isLivingRoom;
   roomGroup.add(posterGroup);
 
   // 8. Interactive Potted Plant with Swappable Foliage (leafy / cactus / fern / off)
@@ -650,6 +658,7 @@ export function buildVoxelRoom(
   addBlock(treatGroup, 0.12, 0.1, 0.12, 0.0, 0.27, 0.0, treatMat);
   treatGroup.visible = false;
   bowlGroup.add(treatGroup);
+  bowlGroup.visible = false;
   roomGroup.add(bowlGroup);
 
   const waterBowlGroup = new THREE.Group();
@@ -659,7 +668,50 @@ export function buildVoxelRoom(
   addBlock(waterBowlGroup, 0.42, 0.05, 0.42, 0, 0.145, 0, waterSurfaceMat, false, true);
   addBlock(waterBowlGroup, 0.14, 0.02, 0.07, -0.09, 0.172, -0.09, rugCreamMat, false, false);
   addBlock(waterBowlGroup, 0.06, 0.02, 0.06, 0.1, 0.172, 0.06, rugCreamMat, false, false);
+  waterBowlGroup.visible = false;
   roomGroup.add(waterBowlGroup);
+
+  // Clean low 2-tier open wooden storage shelf replacing the removed pet bowl corner
+  const cornerShelfGroup = new THREE.Group();
+  cornerShelfGroup.position.set(1.62, 0.04, 2.08);
+  for (const sx of [-0.58, 0.58]) {
+    for (const sz of [-0.18, 0.18]) {
+      addBlock(cornerShelfGroup, 0.055, 0.42, 0.055, sx, 0.21, sz, slabEarthMat);
+    }
+  }
+  addBlock(cornerShelfGroup, 1.24, 0.04, 0.44, 0, 0.08, 0, tableMat);
+  addBlock(cornerShelfGroup, 1.24, 0.04, 0.44, 0, 0.26, 0, tableMat);
+  addBlock(cornerShelfGroup, 1.28, 0.045, 0.46, 0, 0.42, 0, baseboardTopMat);
+  // Lower tier: folded woven basket & horizontal hardcover books
+  addBlock(cornerShelfGroup, 0.42, 0.13, 0.3, -0.32, 0.165, 0, rugCreamMat);
+  addBlock(cornerShelfGroup, 0.44, 0.028, 0.32, -0.32, 0.225, 0, trimMat, false, true);
+  addBlock(cornerShelfGroup, 0.36, 0.055, 0.24, 0.28, 0.13, 0, bookBlueMat);
+  addBlock(cornerShelfGroup, 0.32, 0.05, 0.22, 0.28, 0.182, 0, bookRedMat);
+  // Top tier: neatly stacked books, small ceramic jar & mini succulent
+  addBlock(cornerShelfGroup, 0.34, 0.055, 0.24, -0.32, 0.47, 0, bookGoldMat);
+  addBlock(cornerShelfGroup, 0.28, 0.048, 0.2, -0.32, 0.522, 0, rugCreamMat);
+  addBlock(cornerShelfGroup, 0.14, 0.12, 0.14, 0.12, 0.5, 0, potMat);
+  addBlock(cornerShelfGroup, 0.1, 0.085, 0.1, 0.12, 0.59, 0, leafLightMat);
+  addBlock(cornerShelfGroup, 0.13, 0.16, 0.13, 0.38, 0.52, -0.02, rugCreamMat);
+  addBlock(cornerShelfGroup, 0.14, 0.025, 0.14, 0.38, 0.605, -0.02, trimMat, false, true);
+  roomGroup.add(cornerShelfGroup);
+
+  const livingDetails = isLivingRoom
+    ? buildLivingRoomDetails({
+        roomGroup,
+        outsideGroup,
+        lampTableGroup,
+        plantGroup,
+        tracker,
+        unitBox,
+        pxTex,
+        curtainMat,
+        curtainFoldMat,
+        sofaMainMat: blanketMat,
+        sofaPillowMat: pillowMat,
+        sofaAccentMat: bolsterAccentMat,
+      })
+    : null;
 
   const applyDecorAndHouse = (decor: DecorCustomization, house: HouseCustomization) => {
     // Walls & Curtains (member rooms override only wall and rug colors)
@@ -730,10 +782,10 @@ export function buildVoxelRoom(
     plantCactusGroup.visible = decor.plant === 'cactus';
     plantFernGroup.visible = decor.plant === 'fern';
 
-    // Poster artwork
-    posterMountainGroup.visible = decor.poster === 'mountain';
+    // Poster artwork (hide paw print pet motif in all rooms)
+    posterMountainGroup.visible = decor.poster === 'mountain' || decor.poster === 'paw';
     posterSunsetGroup.visible = decor.poster === 'sunset';
-    posterPawGroup.visible = decor.poster === 'paw';
+    posterPawGroup.visible = false;
     posterNightGroup.visible = decor.poster === 'night';
 
     // Bowls palette
@@ -767,5 +819,6 @@ export function buildVoxelRoom(
     windowSpot: new THREE.Vector3(-2.35, 0.04, 0.0),
     rugSpot: new THREE.Vector3(0.05, 0.08, 0.15),
     applyDecorAndHouse,
+    updateDetails: livingDetails?.update,
   };
 }

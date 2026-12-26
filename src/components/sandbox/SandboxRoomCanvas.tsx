@@ -11,7 +11,7 @@ import {
   DEFAULT_CUSTOMIZATION,
   PetSandboxCustomization,
 } from '../../types/customization';
-import { RoomColorOverrides } from '../../types/family';
+import { HumanAppearanceTraits, RoomColorOverrides } from '../../types/family';
 import { PlacedRoomItem } from '../../types/itemCapture';
 import { EnergyStyle, IdleHabit, SandboxActionId, SocialStyle } from '../../types/pet';
 import {
@@ -22,7 +22,9 @@ import {
   RoomReaction,
 } from '../../utils/localInstinctEngine';
 import { DogSoundType, retroAudio } from '../../utils/retroAudio';
-import { buildVoxelItemMesh, BuiltVoxelItem } from './voxel/voxelItemBuilder';
+import { buildVoxelHuman, VoxelHumanRefs } from './voxel/voxelHumanBuilder';
+import { buildVoxelItemMesh } from './voxel/voxelItemBuilder';
+import { buildModelGroup } from './voxel/voxelModelBuilder';
 import { clampDeltaTime, normalizeAngle, shortestAngleDiff } from './voxel/voxelMath';
 import { createVoxelResourceTracker } from './voxel/voxelMaterials';
 import { createVoxelEffects } from './voxel/voxelParticles';
@@ -54,6 +56,8 @@ interface SandboxRoomCanvasProps {
   roomKey?: string;
   showPet?: boolean;
   roomColorOverrides?: RoomColorOverrides;
+  memberAvatarTraits?: HumanAppearanceTraits | null;
+  avatarFocus?: boolean;
   behavior: SandboxBehaviorConfig;
   customization?: PetSandboxCustomization;
   habitHistory?: PetHabitHistory | null;
@@ -75,6 +79,7 @@ interface SandboxRoomCanvasProps {
   placedItems?: PlacedRoomItem[];
   placementActive?: boolean;
   onPlaceOnFloor?: (x: number, y: number, z: number) => void;
+  onSelectPlacedItem?: (itemId: string) => void;
 }
 
 type DayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -178,6 +183,7 @@ const SLEEP_MOON_PRESET: DayLightingPreset = {
 
 const DEFAULT_CAMERA_POS = new THREE.Vector3(6.8, 5.4, 6.8);
 const DEFAULT_CAMERA_TARGET = new THREE.Vector3(-0.08, 0.72, -0.08);
+const AVATAR_FOCUS_DIR = new THREE.Vector3(0.64, 0.35, 0.68).normalize();
 
 function computeResponsiveFov(aspect: number): number {
   return THREE.MathUtils.clamp(34 + (0.95 - aspect) * 28, 34, 48);
@@ -209,6 +215,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   roomKey = 'living-room',
   showPet = true,
   roomColorOverrides,
+  memberAvatarTraits = null,
+  avatarFocus = false,
   behavior,
   customization = DEFAULT_CUSTOMIZATION,
   habitHistory = null,
@@ -225,6 +233,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   placedItems = [],
   placementActive = false,
   onPlaceOnFloor,
+  onSelectPlacedItem,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -273,11 +282,30 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   const onPlaceOnFloorRef = useRef(onPlaceOnFloor);
   onPlaceOnFloorRef.current = onPlaceOnFloor;
 
+  const onSelectPlacedItemRef = useRef(onSelectPlacedItem);
+  onSelectPlacedItemRef.current = onSelectPlacedItem;
+
   const syncPlacedItemsRef = useRef<((items: PlacedRoomItem[]) => void) | null>(null);
 
   useEffect(() => {
     syncPlacedItemsRef.current?.(placedItems);
   }, [placedItems]);
+
+  const memberAvatarTraitsRef = useRef<HumanAppearanceTraits | null>(memberAvatarTraits);
+  memberAvatarTraitsRef.current = memberAvatarTraits;
+  const syncHumanAvatarRef = useRef<((traits: HumanAppearanceTraits | null) => void) | null>(null);
+
+  useEffect(() => {
+    syncHumanAvatarRef.current?.(memberAvatarTraits);
+  }, [memberAvatarTraits]);
+
+  const avatarFocusRef = useRef<boolean>(avatarFocus);
+  avatarFocusRef.current = avatarFocus;
+  const syncAvatarFocusRef = useRef<((focused: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    syncAvatarFocusRef.current?.(avatarFocus);
+  }, [avatarFocus]);
 
   const commandQueueRef = useRef<{
     triggerAction?: Exclude<SandboxActionId, 'sleep'>;
@@ -405,17 +433,41 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     controls.enablePan = false;
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
-    controls.minPolarAngle = 0.56;
-    controls.maxPolarAngle = 1.15;
-    controls.minAzimuthAngle = 0.28;
-    controls.maxAzimuthAngle = 1.28;
-    controls.minDistance = 6.8;
+    const applyDefaultOrbitLimits = () => {
+      controls.minPolarAngle = 0.56;
+      controls.maxPolarAngle = 1.15;
+      controls.minAzimuthAngle = 0.28;
+      controls.maxAzimuthAngle = 1.28;
+      controls.minDistance = 6.8;
+    };
+
+    const applyAvatarOrbitLimits = () => {
+      controls.minPolarAngle = 0.4;
+      controls.maxPolarAngle = 1.32;
+      controls.minAzimuthAngle = 0.15;
+      controls.maxAzimuthAngle = 1.42;
+      controls.minDistance = 3.6;
+    };
+
+    applyDefaultOrbitLimits();
     controls.maxDistance = 12.8;
     controls.update();
 
-    let resetAnimating = false;
+    const savedCamPos = DEFAULT_CAMERA_POS.clone();
+    const savedCamTarget = DEFAULT_CAMERA_TARGET.clone();
+    const camGoalPos = DEFAULT_CAMERA_POS.clone();
+    const camGoalTarget = DEFAULT_CAMERA_TARGET.clone();
+    let hasSavedPreFocus = false;
+    let camAnimating = false;
+    let restoreDefaultLimitsOnArrive = false;
+
     const handleControlsStart = () => {
-      resetAnimating = false;
+      camAnimating = false;
+      if (!avatarFocusRef.current) {
+        applyDefaultOrbitLimits();
+        restoreDefaultLimitsOnArrive = false;
+        hasSavedPreFocus = false;
+      }
     };
     controls.addEventListener('start', handleControlsStart);
 
@@ -459,6 +511,88 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       scene.add(pet.rootGroup);
     }
 
+    let human: VoxelHumanRefs | null = null;
+
+    const syncHumanAvatar = (traits: HumanAppearanceTraits | null) => {
+      if (!traits) {
+        if (human) {
+          human.rootGroup.visible = false;
+        }
+        return;
+      }
+      if (!human) {
+        human = buildVoxelHuman(tracker, traits);
+        const rugVisibleNow = customizationRef.current.decor.rug !== 'off';
+        human.rootGroup.position.set(
+          room.rugSpot.x,
+          getFloorHeightAt(room.rugSpot.x, room.rugSpot.z, rugVisibleNow),
+          room.rugSpot.z,
+        );
+        human.rootGroup.rotation.y = Math.atan2(
+          camera.position.x - human.rootGroup.position.x,
+          camera.position.z - human.rootGroup.position.z,
+        );
+        scene.add(human.rootGroup);
+      } else {
+        human.applyTraits(traits);
+      }
+      human.rootGroup.visible = true;
+    };
+    syncHumanAvatarRef.current = syncHumanAvatar;
+    syncHumanAvatar(memberAvatarTraitsRef.current);
+
+    const setAvatarFocusGoals = () => {
+      const floorY = getFloorHeightAt(
+        room.rugSpot.x,
+        room.rugSpot.z,
+        customizationRef.current.decor.rug !== 'off',
+      );
+      const halfFovRad = THREE.MathUtils.degToRad(camera.fov * 0.5);
+      const focusDist = THREE.MathUtils.clamp(2.02 / Math.tan(halfFovRad), 4.6, 6.75);
+      camGoalTarget.set(room.rugSpot.x, floorY + 0.24, room.rugSpot.z);
+      camGoalPos.copy(camGoalTarget).addScaledVector(AVATAR_FOCUS_DIR, focusDist);
+    };
+
+    const triggerCameraReset = () => {
+      if (avatarFocusRef.current) {
+        applyAvatarOrbitLimits();
+        setAvatarFocusGoals();
+        restoreDefaultLimitsOnArrive = false;
+      } else {
+        camGoalPos.copy(DEFAULT_CAMERA_POS);
+        camGoalTarget.copy(DEFAULT_CAMERA_TARGET);
+        hasSavedPreFocus = false;
+        restoreDefaultLimitsOnArrive = true;
+      }
+      camAnimating = true;
+    };
+
+    const syncAvatarFocus = (focused: boolean) => {
+      if (focused) {
+        if (!hasSavedPreFocus) {
+          savedCamPos.copy(camera.position);
+          savedCamTarget.copy(controls.target);
+          hasSavedPreFocus = true;
+        }
+        applyAvatarOrbitLimits();
+        setAvatarFocusGoals();
+        restoreDefaultLimitsOnArrive = false;
+        camAnimating = true;
+      } else if (hasSavedPreFocus) {
+        camGoalPos.copy(savedCamPos);
+        camGoalTarget.copy(savedCamTarget);
+        restoreDefaultLimitsOnArrive = true;
+        camAnimating = true;
+      } else {
+        applyDefaultOrbitLimits();
+      }
+    };
+
+    syncAvatarFocusRef.current = syncAvatarFocus;
+    if (avatarFocusRef.current) {
+      syncAvatarFocus(true);
+    }
+
     const effects = createVoxelEffects(
       room.roomGroup,
       tracker,
@@ -471,11 +605,11 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     );
     effects.setRugVisible(startRugVisible);
 
-    // Dedicated group for user-placed InstancedMesh voxel items
+    // Dedicated group for user-placed items (wall PNG cutouts + floor/table 3D primitive groups)
     let itemsDisposed = false;
     const placedItemsGroup = new THREE.Group();
     scene.add(placedItemsGroup);
-    const builtItemsMap = new Map<string, BuiltVoxelItem>();
+    const builtItemsMap = new Map<string, { object: THREE.Object3D; dispose: () => void }>();
     const pendingItemIds = new Set<string>();
 
     const syncPlacedItems = (items: PlacedRoomItem[]) => {
@@ -484,7 +618,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
       for (const [id, built] of builtItemsMap.entries()) {
         if (!keepIds.has(id)) {
-          placedItemsGroup.remove(built.mesh);
+          placedItemsGroup.remove(built.object);
           built.dispose();
           builtItemsMap.delete(id);
         }
@@ -493,7 +627,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       for (const item of items) {
         const existing = builtItemsMap.get(item.id);
         if (existing) {
-          existing.mesh.position.set(item.x, item.y, item.z);
+          existing.object.position.set(item.x, item.y, item.z);
+          continue;
+        }
+        if (item.spot !== 'wall' && item.modelParts && item.modelParts.length > 0) {
+          try {
+            const built = buildModelGroup(item.modelParts);
+            built.object.userData.placedItemId = item.id;
+            built.object.position.set(item.x, item.y, item.z);
+            placedItemsGroup.add(built.object);
+            builtItemsMap.set(item.id, built);
+          } catch (err) {
+            console.warn('[model-item] failed to build:', err instanceof Error ? err.message : err);
+          }
           continue;
         }
         if (pendingItemIds.has(item.id)) continue;
@@ -507,9 +653,10 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
               return;
             }
             const latest = placedItemsRef.current.find((entry) => entry.id === item.id) ?? item;
+            built.mesh.userData.placedItemId = latest.id;
             built.mesh.position.set(latest.x, latest.y, latest.z);
             placedItemsGroup.add(built.mesh);
-            builtItemsMap.set(item.id, built);
+            builtItemsMap.set(item.id, { object: built.mesh, dispose: built.dispose });
           })
           .catch((err) => {
             pendingItemIds.delete(item.id);
@@ -923,9 +1070,53 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         propTargets.push(room.plantHitBox);
       }
       const nearestHits = raycaster.intersectObjects(propTargets, false);
+
+      if (!placementActiveRef.current && human && human.rootGroup.visible) {
+        const avatarHits = raycaster.intersectObject(human.hitBox, false);
+        if (avatarHits.length > 0) {
+          const isCloserThanProps =
+            nearestHits.length === 0 || avatarHits[0].distance <= nearestHits[0].distance + 0.15;
+          if (isCloserThanProps) {
+            lastRoomTapAt = nowTap;
+            human.triggerWave();
+            emitStatus('WAVING');
+            return;
+          }
+        }
+      }
+
+      if (!placementActiveRef.current && placedItemsGroup.children.length > 0) {
+        const itemHits = raycaster.intersectObjects(placedItemsGroup.children, true);
+        if (itemHits.length > 0) {
+          const itemHit = itemHits[0];
+          const isCloserThanProps =
+            nearestHits.length === 0 || itemHit.distance <= nearestHits[0].distance + 0.15;
+          if (isCloserThanProps) {
+            let cursor: THREE.Object3D | null = itemHit.object;
+            let hitItemId: string | undefined;
+            while (cursor) {
+              if (typeof cursor.userData.placedItemId === 'string') {
+                hitItemId = cursor.userData.placedItemId;
+                break;
+              }
+              cursor = cursor.parent;
+            }
+            if (hitItemId) {
+              lastRoomTapAt = nowTap;
+              onSelectPlacedItemRef.current?.(hitItemId);
+              const matched = placedItemsRef.current.find((entry) => entry.id === hitItemId);
+              if (matched) {
+                emitStatus(matched.name.toUpperCase());
+              }
+              return;
+            }
+          }
+        }
+      }
+
       if (nearestHits.length === 0) {
         if (nowTap - lastEmptyTapAt < 320) {
-          resetAnimating = true;
+          triggerCameraReset();
         }
         lastEmptyTapAt = nowTap;
         return;
@@ -1025,7 +1216,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const handleDblClick = () => {
-      resetAnimating = true;
+      triggerCameraReset();
     };
 
     const handleVisibilityChange = () => {
@@ -1223,11 +1414,27 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         room.plantLeavesGroup.rotation.set(0, 0, 0);
       }
 
+      room.updateDetails?.(elapsed, lightsOff, reducedMotion);
+
+      if (human && human.rootGroup.visible) {
+        const y = getFloorHeightAt(
+          room.rugSpot.x,
+          room.rugSpot.z,
+          customizationRef.current.decor.rug !== 'off',
+        );
+        human.rootGroup.position.y = y;
+        human.rootGroup.rotation.y = Math.atan2(
+          camera.position.x - human.rootGroup.position.x,
+          camera.position.z - human.rootGroup.position.z,
+        );
+        human.update(elapsed, dt, reducedMotion);
+      }
+
       // 2. Commands (Thumb Deck + Reset View)
       const q = commandQueueRef.current;
       if (q.resetCamera) {
         q.resetCamera = false;
-        resetAnimating = true;
+        triggerCameraReset();
       }
 
       if (pet) {
@@ -2275,52 +2482,57 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       pet.jawPivot.rotation.x = jawAngle;
       }
 
-      // 8. Smooth Camera Reset Transition
-      if (resetAnimating) {
+      // 8. Smooth Camera Transition (Reset / Avatar Focus & Restore)
+      if (camAnimating) {
         const camLambda = 8;
         camera.position.x = THREE.MathUtils.damp(
           camera.position.x,
-          DEFAULT_CAMERA_POS.x,
+          camGoalPos.x,
           camLambda,
           dt,
         );
         camera.position.y = THREE.MathUtils.damp(
           camera.position.y,
-          DEFAULT_CAMERA_POS.y,
+          camGoalPos.y,
           camLambda,
           dt,
         );
         camera.position.z = THREE.MathUtils.damp(
           camera.position.z,
-          DEFAULT_CAMERA_POS.z,
+          camGoalPos.z,
           camLambda,
           dt,
         );
         controls.target.x = THREE.MathUtils.damp(
           controls.target.x,
-          DEFAULT_CAMERA_TARGET.x,
+          camGoalTarget.x,
           camLambda,
           dt,
         );
         controls.target.y = THREE.MathUtils.damp(
           controls.target.y,
-          DEFAULT_CAMERA_TARGET.y,
+          camGoalTarget.y,
           camLambda,
           dt,
         );
         controls.target.z = THREE.MathUtils.damp(
           controls.target.z,
-          DEFAULT_CAMERA_TARGET.z,
+          camGoalTarget.z,
           camLambda,
           dt,
         );
         if (
-          camera.position.distanceTo(DEFAULT_CAMERA_POS) < 0.03 &&
-          controls.target.distanceTo(DEFAULT_CAMERA_TARGET) < 0.02
+          camera.position.distanceTo(camGoalPos) < 0.03 &&
+          controls.target.distanceTo(camGoalTarget) < 0.02
         ) {
-          camera.position.copy(DEFAULT_CAMERA_POS);
-          controls.target.copy(DEFAULT_CAMERA_TARGET);
-          resetAnimating = false;
+          camera.position.copy(camGoalPos);
+          controls.target.copy(camGoalTarget);
+          camAnimating = false;
+          if (restoreDefaultLimitsOnArrive) {
+            restoreDefaultLimitsOnArrive = false;
+            hasSavedPreFocus = false;
+            applyDefaultOrbitLimits();
+          }
         }
       }
 
@@ -2357,8 +2569,11 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       window.removeEventListener('blur', handleWindowBlur);
       itemsDisposed = true;
       syncPlacedItemsRef.current = null;
+      syncHumanAvatarRef.current = null;
+      syncAvatarFocusRef.current = null;
+      human = null;
       for (const built of builtItemsMap.values()) {
-        placedItemsGroup.remove(built.mesh);
+        placedItemsGroup.remove(built.object);
         built.dispose();
       }
       builtItemsMap.clear();
