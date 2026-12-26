@@ -37,6 +37,7 @@ import {
   sanitizeAppearanceParams,
 } from '../../services/storage';
 import { RoomColorOverrides } from '../../types/family';
+import { PlacedRoomItem } from '../../types/itemCapture';
 import { SandboxActionId, SavedPet } from '../../types/pet';
 import { DogSoundType, retroAudio } from '../../utils/retroAudio';
 import {
@@ -121,6 +122,11 @@ interface SandboxGameScreenProps {
   hasBottomNav?: boolean;
   onBackFromPersonalRoom?: () => void;
   onBackToUploadSetup: () => void;
+  placedItems?: PlacedRoomItem[];
+  pendingItemName?: string | null;
+  onPlaceOnFloor?: (x: number, y: number, z: number) => void;
+  onCancelPlacement?: () => void;
+  onDeletePlacedItem?: (id: string) => void;
 }
 
 const DECK_TABS: { id: DeckTabId; label: string }[] = [
@@ -161,8 +167,14 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   hasBottomNav = false,
   onBackFromPersonalRoom,
   onBackToUploadSetup,
+  placedItems = [],
+  pendingItemName = null,
+  onPlaceOnFloor,
+  onCancelPlacement,
+  onDeletePlacedItem,
 }) => {
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
+  const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
   const [behavior, setBehavior] = useState<SandboxBehaviorConfig>(() =>
     activePet
       ? mapBehaviorToSandbox(activePet)
@@ -617,6 +629,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           onToggleLampFromRoom={handleToggleLampFromRoom}
           onCycleWeatherFromRoom={handleCycleWeatherFromRoom}
           onHabitEvent={isMemberRoom ? undefined : logHabit}
+          placedItems={placedItems}
+          placementActive={Boolean(pendingItemName)}
+          onPlaceOnFloor={onPlaceOnFloor}
         />
 
         {/* Minimal Floating Top Bar */}
@@ -717,11 +732,60 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         </header>
 
         {/* Minimal Floating Room Status Readout */}
-        <div className="absolute bottom-2 left-3 z-10 pointer-events-none bg-[#f6f2e8] border-2 border-[#1d1b18] px-2 py-0.5 max-w-[calc(100%-24px)]">
+        <div className="absolute bottom-2 left-3 z-10 pointer-events-none bg-[#f6f2e8] border-2 border-[#1d1b18] px-2 py-0.5 max-w-[calc(100%-120px)]">
           <span className="font-pixel-display text-[7px] text-[#1d1b18] uppercase block truncate">
             {weatherMode} · {roomStatus}
           </span>
         </div>
+
+        {/* Minimal Placement Mode Prompt */}
+        {pendingItemName ? (
+          <div className="absolute bottom-9 inset-x-3 z-20 flex items-center justify-between gap-2 bg-[#f4b41b] border-2 border-[#1d1b18] px-2.5 py-2">
+            <span className="font-pixel-display text-[8px] text-[#1d1b18] uppercase truncate">
+              TAP FLOOR TO PLACE: {pendingItemName}
+            </span>
+            {onCancelPlacement ? (
+              <button
+                type="button"
+                onClick={onCancelPlacement}
+                className="bg-[#f6f2e8] border-2 border-[#1d1b18] px-2 py-1 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
+              >
+                CANCEL
+              </button>
+            ) : null}
+          </div>
+        ) : placedItems.length > 0 && onDeletePlacedItem ? (
+          <div className="absolute bottom-2 right-3 z-20 flex flex-col items-end gap-1.5">
+            {itemsPanelOpen ? (
+              <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2 w-[210px] max-h-[150px] overflow-y-auto flex flex-col gap-1.5">
+                {placedItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 bg-white border border-[#1d1b18] px-2 py-1"
+                  >
+                    <span className="font-pixel-body text-base leading-none text-[#1d1b18] truncate">
+                      {item.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onDeletePlacedItem(item.id)}
+                      className="bg-[#b93524] text-white px-1.5 py-0.5 font-pixel-display text-[7px] cursor-pointer shrink-0"
+                    >
+                      DEL
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setItemsPanelOpen((prev) => !prev)}
+              className="pixel-btn-surface min-h-[28px] px-2 font-pixel-display text-[7px] text-[#1d1b18] cursor-pointer"
+            >
+              {itemsPanelOpen ? 'HIDE' : `ITEMS (${placedItems.length})`}
+            </button>
+          </div>
+        ) : null}
       </section>
 
       {/* Scrollable Pixel Room Switcher */}

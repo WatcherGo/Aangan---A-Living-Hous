@@ -12,6 +12,7 @@ import {
   PetSandboxCustomization,
 } from '../../types/customization';
 import { RoomColorOverrides } from '../../types/family';
+import { PlacedRoomItem } from '../../types/itemCapture';
 import { EnergyStyle, IdleHabit, SandboxActionId, SocialStyle } from '../../types/pet';
 import {
   evaluateInstinct,
@@ -21,6 +22,7 @@ import {
   RoomReaction,
 } from '../../utils/localInstinctEngine';
 import { DogSoundType, retroAudio } from '../../utils/retroAudio';
+import { buildVoxelItemMesh, BuiltVoxelItem } from './voxel/voxelItemBuilder';
 import { clampDeltaTime, normalizeAngle, shortestAngleDiff } from './voxel/voxelMath';
 import { createVoxelResourceTracker } from './voxel/voxelMaterials';
 import { createVoxelEffects } from './voxel/voxelParticles';
@@ -70,6 +72,9 @@ interface SandboxRoomCanvasProps {
     weather: WeatherMode,
     lampOn: boolean,
   ) => void;
+  placedItems?: PlacedRoomItem[];
+  placementActive?: boolean;
+  onPlaceOnFloor?: (x: number, y: number, z: number) => void;
 }
 
 type DayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -217,6 +222,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   onToggleLampFromRoom,
   onCycleWeatherFromRoom,
   onHabitEvent,
+  placedItems = [],
+  placementActive = false,
+  onPlaceOnFloor,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -255,6 +263,21 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const onHabitEventRef = useRef(onHabitEvent);
   onHabitEventRef.current = onHabitEvent;
+
+  const placedItemsRef = useRef<PlacedRoomItem[]>(placedItems);
+  placedItemsRef.current = placedItems;
+
+  const placementActiveRef = useRef<boolean>(placementActive);
+  placementActiveRef.current = placementActive;
+
+  const onPlaceOnFloorRef = useRef(onPlaceOnFloor);
+  onPlaceOnFloorRef.current = onPlaceOnFloor;
+
+  const syncPlacedItemsRef = useRef<((items: PlacedRoomItem[]) => void) | null>(null);
+
+  useEffect(() => {
+    syncPlacedItemsRef.current?.(placedItems);
+  }, [placedItems]);
 
   const commandQueueRef = useRef<{
     triggerAction?: Exclude<SandboxActionId, 'sleep'>;
@@ -447,6 +470,56 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       },
     );
     effects.setRugVisible(startRugVisible);
+
+    // Dedicated group for user-placed InstancedMesh voxel items
+    let itemsDisposed = false;
+    const placedItemsGroup = new THREE.Group();
+    scene.add(placedItemsGroup);
+    const builtItemsMap = new Map<string, BuiltVoxelItem>();
+    const pendingItemIds = new Set<string>();
+
+    const syncPlacedItems = (items: PlacedRoomItem[]) => {
+      if (itemsDisposed) return;
+      const keepIds = new Set(items.map((item) => item.id));
+
+      for (const [id, built] of builtItemsMap.entries()) {
+        if (!keepIds.has(id)) {
+          placedItemsGroup.remove(built.mesh);
+          built.dispose();
+          builtItemsMap.delete(id);
+        }
+      }
+
+      for (const item of items) {
+        const existing = builtItemsMap.get(item.id);
+        if (existing) {
+          existing.mesh.position.set(item.x, item.y, item.z);
+          continue;
+        }
+        if (pendingItemIds.has(item.id)) continue;
+        pendingItemIds.add(item.id);
+        buildVoxelItemMesh(item.pngDataUrl, item.spot)
+          .then((built) => {
+            pendingItemIds.delete(item.id);
+            const stillWanted = placedItemsRef.current.some((entry) => entry.id === item.id);
+            if (itemsDisposed || !stillWanted) {
+              built.dispose();
+              return;
+            }
+            const latest = placedItemsRef.current.find((entry) => entry.id === item.id) ?? item;
+            built.mesh.position.set(latest.x, latest.y, latest.z);
+            placedItemsGroup.add(built.mesh);
+            builtItemsMap.set(item.id, built);
+          })
+          .catch((err) => {
+            pendingItemIds.delete(item.id);
+            console.warn('[voxel-item] failed to build:', err instanceof Error ? err.message : err);
+          });
+      }
+    };
+
+    syncPlacedItemsRef.current = syncPlacedItems;
+    syncPlacedItems(placedItemsRef.current);
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -896,13 +969,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         return;
       }
 
-      // 4. Floor / Rug -> Ripple ring + call pet over (when pet is present)
+      // 4. Floor / Rug -> Place item when in placement mode, otherwise ripple + pet walk
       lastRoomTapAt = nowTap;
       idleSecondsSinceAction = 0;
       const rugOn = customizationRef.current.decor.rug !== 'off';
       const pt = clampToOpenFloor(closestHit.point.x, closestHit.point.z);
       effects.spawnRipple(pt.x, pt.z);
       retroAudio.playTapFloor();
+      if (placementActiveRef.current && closestHit.object === room.floorCollider) {
+        const y = getFloorHeightAt(pt.x, pt.z, rugOn);
+        onPlaceOnFloorRef.current?.(pt.x, y, pt.z);
+        emitStatus('ITEM PLACED');
+        return;
+      }
       if (!pet) return;
       onHabitEventRef.current?.('floor_tap', currentPeriod, weatherMode, lampOn);
       lastTapFocus.set(pt.x, 0.15, pt.z);
@@ -2276,6 +2355,14 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
       window.removeEventListener('blur', handleWindowBlur);
+      itemsDisposed = true;
+      syncPlacedItemsRef.current = null;
+      for (const built of builtItemsMap.values()) {
+        placedItemsGroup.remove(built.mesh);
+        built.dispose();
+      }
+      builtItemsMap.clear();
+      pendingItemIds.clear();
       controls.dispose();
       tracker.disposeAll();
       envRT.dispose();

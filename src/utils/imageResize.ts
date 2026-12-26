@@ -13,8 +13,11 @@ const MAX_DIMENSION_PX = 384;
 export async function resizePhotoForPixelPet(
   file: File,
   maxDimension: number = MAX_DIMENSION_PX,
+  format: 'image/jpeg' | 'image/png' = 'image/jpeg',
 ): Promise<ResizedImageResult> {
-  if (!file.type.startsWith('image/')) {
+  const hasImageMime = file.type.startsWith('image/');
+  const hasImageExt = /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(file.name);
+  if (!hasImageMime && !hasImageExt) {
     throw new Error('Please choose a valid image file.');
   }
 
@@ -39,9 +42,13 @@ export async function resizePhotoForPixelPet(
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'medium';
+    ctx.clearRect(0, 0, width, height);
     ctx.drawImage(image, 0, 0, width, height);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const dataUrl =
+      format === 'image/png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/jpeg', 0.86);
     return { dataUrl, width, height };
   } finally {
     URL.revokeObjectURL(objectUrl);

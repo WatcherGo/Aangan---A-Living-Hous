@@ -1,20 +1,26 @@
 import { useEffect, useState } from 'react';
+import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
 import { VideoCaptureScreen } from './components/create/VideoCaptureScreen';
 import { ChatScreen } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
 import { PixelBottomNavbar } from './components/layout/PixelBottomNavbar';
 import { PixelHeader } from './components/layout/PixelHeader';
-import { PlaceholderTabScreen } from './components/layout/PlaceholderTabScreen';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { SettingsModal } from './components/stubs/SettingsModal';
 import { clearAllPets, getSavedPets, savePet } from './services/storage';
+import {
+  deletePlacedItem,
+  getPlacedItems,
+  savePlacedItem,
+} from './services/roomItemsStorage';
 import {
   DEFAULT_PET_MEMBER,
   FamilyMember,
   LIVING_ROOM_ID,
   SAMPLE_FAMILY_MEMBERS,
 } from './types/family';
+import { PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
 import { EphemeralVideoClip, PetPhoto, PhotoAngle, SavedPet } from './types/pet';
 
@@ -34,6 +40,8 @@ export default function App() {
   const [chatMemberId, setChatMemberId] = useState<string | null>(null);
   const [createScreen, setCreateScreen] = useState<CreateSubScreen>('none');
   const [savedPets, setSavedPets] = useState<SavedPet[]>([]);
+  const [placedItems, setPlacedItems] = useState<PlacedRoomItem[]>([]);
+  const [pendingPlacement, setPendingPlacement] = useState<PendingItemPlacement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Draft multi-angle photos (downscaled <= 384x384 in memory, cleared on save)
@@ -52,6 +60,16 @@ export default function App() {
       })
       .catch(() => {
         // IndexedDB unavailable; stay on default state
+      });
+
+    getPlacedItems()
+      .then((items) => {
+        if (mounted) {
+          setPlacedItems(items);
+        }
+      })
+      .catch(() => {
+        // IndexedDB unavailable; keep items in memory only
       });
 
     return () => {
@@ -152,8 +170,95 @@ export default function App() {
     })),
   ];
 
+  const navigateToRoom = (roomId: string) => {
+    if (createScreen !== 'none') {
+      handleClearVideoClip();
+      setCreateScreen('none');
+    }
+    setChatMemberId(null);
+    setActiveRoomId(roomId);
+    if (roomId === LIVING_ROOM_ID) {
+      setActiveNavTab('home');
+      setSelectedMember(null);
+    } else {
+      const nextMember = SAMPLE_FAMILY_MEMBERS.find((member) => member.id === roomId) ?? null;
+      setActiveNavTab('family');
+      setSelectedMember(nextMember);
+    }
+  };
+
+  const makeItemId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `item_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+  const pickWallSlotX = (roomId: string): number => {
+    const existingCount = placedItems.filter(
+      (item) => item.roomId === roomId && item.spot === 'wall',
+    ).length;
+    const slots = [-1.55, 2.05, -0.45, -2.35, 1.8];
+    return slots[existingCount % slots.length];
+  };
+
+  const handlePlaceItemFromBuild = (placement: PendingItemPlacement) => {
+    if (placement.spot === 'wall') {
+      const newItem: PlacedRoomItem = {
+        id: makeItemId(),
+        roomId: placement.roomId,
+        name: placement.name,
+        spot: 'wall',
+        pngDataUrl: placement.pngDataUrl,
+        x: pickWallSlotX(placement.roomId),
+        y: 1.92,
+        z: -3.14,
+        createdAtIso: new Date().toISOString(),
+      };
+      setPlacedItems((prev) => [newItem, ...prev]);
+      void savePlacedItem(newItem).catch((err) => {
+        console.warn('[room-items] save failed:', err instanceof Error ? err.message : err);
+      });
+      setPendingPlacement(null);
+      navigateToRoom(placement.roomId);
+      return;
+    }
+
+    // Floor, table, and shelf items use tap-floor placement for now
+    setPendingPlacement(placement);
+    navigateToRoom(placement.roomId);
+  };
+
+  const handlePlaceOnFloor = (x: number, y: number, z: number) => {
+    if (!pendingPlacement) return;
+    const newItem: PlacedRoomItem = {
+      id: makeItemId(),
+      roomId: pendingPlacement.roomId,
+      name: pendingPlacement.name,
+      spot: pendingPlacement.spot,
+      pngDataUrl: pendingPlacement.pngDataUrl,
+      x,
+      y,
+      z,
+      createdAtIso: new Date().toISOString(),
+    };
+    setPlacedItems((prev) => [newItem, ...prev]);
+    void savePlacedItem(newItem).catch((err) => {
+      console.warn('[room-items] save failed:', err instanceof Error ? err.message : err);
+    });
+    setPendingPlacement(null);
+  };
+
+  const handleDeletePlacedItem = (id: string) => {
+    setPlacedItems((prev) => prev.filter((item) => item.id !== id));
+    void deletePlacedItem(id).catch((err) => {
+      console.warn('[room-items] delete failed:', err instanceof Error ? err.message : err);
+    });
+  };
+
   const handleSelectRoom = (roomId: string) => {
     setActiveRoomId(roomId);
+    if (pendingPlacement && pendingPlacement.roomId !== roomId) {
+      setPendingPlacement(null);
+    }
     if (activeNavTab === 'family') {
       if (roomId === LIVING_ROOM_ID) {
         setSelectedMember(petMember);
@@ -232,6 +337,15 @@ export default function App() {
             }
             onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
             onBackToUploadSetup={() => setCreateScreen('upload-photos')}
+            placedItems={placedItems.filter((item) => item.roomId === activeRoomId)}
+            pendingItemName={
+              pendingPlacement && pendingPlacement.roomId === activeRoomId
+                ? pendingPlacement.name
+                : null
+            }
+            onPlaceOnFloor={handlePlaceOnFloor}
+            onCancelPlacement={() => setPendingPlacement(null)}
+            onDeletePlacedItem={handleDeletePlacedItem}
           />
         ) : (
           <>
@@ -259,7 +373,13 @@ export default function App() {
                   onAddPet={() => setCreateScreen('upload-photos')}
                 />
               ) : activeNavTab === 'build' ? (
-                <PlaceholderTabScreen tab="build" />
+                <ItemCaptureScreen
+                  rooms={roomSwitcherItems}
+                  savedItems={placedItems}
+                  onPlaceItem={handlePlaceItemFromBuild}
+                  onOpenRoom={navigateToRoom}
+                  onDeleteItem={handleDeletePlacedItem}
+                />
               ) : null}
             </main>
           </>
