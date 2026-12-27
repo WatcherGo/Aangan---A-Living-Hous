@@ -91,3 +91,16 @@ export interface HousePet {
 
 export const MAX_HOUSE_PETS = 3;
 
+export const DEFAULT_HOUSE_PET: HousePet = {
+  id: 'default-dog',
+  name: 'Pixi',
+  species: 'dog',
+  look: {
+    coat: 'apricot',
+    ears: 'floppy',
+    tail: 'curved',
+    collar: 'red',
+    size: 'medium',
+  },
+};
+

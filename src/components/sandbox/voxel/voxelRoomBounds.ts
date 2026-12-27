@@ -17,7 +17,11 @@ export function getFloorHeightAt(x: number, z: number, rugEnabled = true): numbe
   return onRug ? RUG_TOP_Y : FLOOR_TOP_Y;
 }
 
-export function clampToOpenFloor(x: number, z: number): { x: number; z: number } {
+export function clampToOpenFloor(
+  x: number,
+  z: number,
+  isLivingRoom = false,
+): { x: number; z: number } {
   let cx = Math.max(MIN_X, Math.min(MAX_X, safeCoord(x, 0.05)));
   let cz = Math.max(MIN_Z, Math.min(MAX_Z, safeCoord(z, 0.15)));
 
@@ -27,12 +31,21 @@ export function clampToOpenFloor(x: number, z: number): { x: number; z: number }
     cx = Math.max(MIN_X, Math.min(MAX_X, cx));
     cz = Math.max(MIN_Z, Math.min(MAX_Z, cz));
 
-    // Keep clear of bed corner (-2.7..-1.0, -2.6..-1.05)
+    // Keep clear of bed / sofa corner (-2.7..-1.0, -2.6..-1.05)
     if (cx < -1.0 && cz < -1.05) {
       if (-1.0 - cx < -1.05 - cz) {
         cx = -1.0;
       } else {
         cz = -1.05;
+      }
+    }
+
+    // Living room front-left armchair + woven pouf corner
+    if (isLivingRoom && cx < -1.06 && cz > 1.52) {
+      if (-1.06 - cx < cz - 1.52) {
+        cx = -1.06;
+      } else {
+        cz = 1.52;
       }
     }
 
@@ -75,6 +88,7 @@ export function bounceInOpenFloor(
   z: number,
   vx: number,
   vz: number,
+  isLivingRoom = false,
 ): { x: number; z: number; vx: number; vz: number } {
   let bx = safeCoord(x, 0.05);
   let bz = safeCoord(z, 0.15);
@@ -99,7 +113,7 @@ export function bounceInOpenFloor(
       bvz = -Math.abs(bvz) * 0.82;
     }
 
-    // Bed corner
+    // Bed / sofa corner
     if (bx < -1.0 && bz < -1.05) {
       if (-1.0 - bx < -1.05 - bz) {
         bx = -1.0;
@@ -107,6 +121,17 @@ export function bounceInOpenFloor(
       } else {
         bz = -1.05;
         bvz = Math.abs(bvz) * 0.82;
+      }
+    }
+
+    // Living room front-left armchair + pouf corner
+    if (isLivingRoom && bx < -1.06 && bz > 1.52) {
+      if (-1.06 - bx < bz - 1.52) {
+        bx = -1.06;
+        bvx = Math.abs(bvx) * 0.82;
+      } else {
+        bz = 1.52;
+        bvz = -Math.abs(bvz) * 0.82;
       }
     }
 
@@ -158,4 +183,5 @@ export function bounceInOpenFloor(
 
   return { x: bx, z: bz, vx: bvx, vz: bvz };
 }
+
 

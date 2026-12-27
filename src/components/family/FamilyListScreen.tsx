@@ -172,7 +172,7 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
             </div>
           ) : (
             <ul className="flex flex-col gap-2.5">
-              {pets.map((pet, idx) => {
+              {pets.map((pet) => {
                 const badge = COAT_BADGE_COLORS[pet.look.coat];
                 const speciesLabel = pet.species === 'cat' ? 'Cat' : 'Dog';
                 const sizeLabel =
@@ -198,11 +198,9 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
                             <span className="font-pixel-display text-xs sm:text-sm text-[#1d1b18] truncate">
                               {pet.name}
                             </span>
-                            {idx === 0 ? (
-                              <span className="bg-[#f4b41b] border border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[7px] text-[#1d1b18] shrink-0">
-                                LIVING ROOM
-                              </span>
-                            ) : null}
+                            <span className="bg-[#f4b41b] border border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[7px] text-[#1d1b18] shrink-0">
+                              LIVING ROOM
+                            </span>
                           </div>
                           <span className="font-pixel-body text-xl leading-none text-[#575045] truncate">
                             {speciesLabel} · {badge.label} · {sizeLabel}

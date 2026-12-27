@@ -36,6 +36,7 @@ export default defineSchema({
     inviteCode: v.string(),
     createdBy: v.id('users'),
     createdAt: v.number(),
+    petsInitialized: v.optional(v.boolean()),
   }).index('by_inviteCode', ['inviteCode']),
   houseMembers: defineTable({
     houseId: v.id('houses'),

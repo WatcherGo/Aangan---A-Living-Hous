@@ -7,6 +7,7 @@ import {
   TAIL_ORDER,
 } from '../types/customization';
 import {
+  DEFAULT_HOUSE_PET,
   HousePet,
   HousePetLook,
   MAX_HOUSE_PETS,
@@ -70,10 +71,14 @@ function writeLocalHousePets(pets: HousePet[]): void {
 }
 
 export function getLocalHousePets(): HousePet[] {
-  if (typeof window === 'undefined') return [];
+  if (typeof window === 'undefined') return [DEFAULT_HOUSE_PET];
   try {
     const raw = window.localStorage.getItem(getScopedName(STORAGE_KEY_BASE));
-    if (!raw) return [];
+    if (raw === null) {
+      const initial = [DEFAULT_HOUSE_PET];
+      writeLocalHousePets(initial);
+      return initial;
+    }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     const seen = new Set<string>();

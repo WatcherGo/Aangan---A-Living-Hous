@@ -1,4 +1,4 @@
-import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthActions } from '@convex-dev/auth/react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
@@ -502,6 +502,9 @@ function HouseWorkspace({
             roomColorOverrides={activeRoomMember?.roomColors}
             activePet={activePet}
             petLook={activeRoomMember ? null : (housePets[0]?.look ?? null)}
+            pets={activeRoomMember ? undefined : housePets}
+            onSavePet={activeRoomMember ? undefined : handleSaveHousePet}
+            onDeletePet={activeRoomMember ? undefined : handleDeleteHousePet}
             roomOwnerName={activeRoomMember ? activeRoomMember.name : 'LIVING ROOM'}
             switcherItems={roomSwitcherItems}
             activeRoomId={effectiveRoomId}
@@ -655,6 +658,7 @@ function AccountWorkspace({
   const deleteAvatar = useMutation(api.members.deleteAvatar);
   const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
   const sendChatMessage = useMutation(api.chat.sendMessage);
+  const ensureDefaultPet = useMutation(api.pets.ensureDefaultPet);
   const upsertPet = useMutation(api.pets.upsertPet);
   const deletePet = useMutation(api.pets.deletePet);
 
@@ -755,15 +759,26 @@ function AccountWorkspace({
     [mappedMessages, syncedMessages, generateUploadUrl, sendChatMessage],
   );
 
+  const defaultPetSeededRef = useRef(false);
+  const needsDefaultPetSeed = Boolean(syncedPets?.needsDefaultSeed);
+
+  useEffect(() => {
+    if (!needsDefaultPetSeed || defaultPetSeededRef.current) return;
+    defaultPetSeededRef.current = true;
+    void ensureDefaultPet({}).catch(() => {
+      defaultPetSeededRef.current = false;
+    });
+  }, [needsDefaultPetSeed, ensureDefaultPet]);
+
   const pets: HousePet[] = useMemo(
     () =>
-      (syncedPets ?? []).map((pet) => ({
+      (syncedPets?.pets ?? []).map((pet) => ({
         id: pet.id,
         name: pet.name,
         species: pet.species,
         look: pet.look,
       })),
-    [syncedPets],
+    [syncedPets?.pets],
   );
 
   const syncedPetAdapter: PetSyncAdapter = useMemo(

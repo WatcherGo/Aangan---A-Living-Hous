@@ -22,7 +22,14 @@ import {
   RoomColorOverrides,
 } from '../../types/family';
 import { ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
-import { HousePetLook, SavedPet } from '../../types/pet';
+import {
+  DEFAULT_HOUSE_PET,
+  HousePet,
+  HousePetLook,
+  MAX_HOUSE_PETS,
+  SavedPet,
+} from '../../types/pet';
+import { FamilyPetModal } from '../family/FamilyPetModal';
 import {
   PixelBackIcon,
   PixelChatNavIcon,
@@ -30,11 +37,13 @@ import {
   PixelResetViewIcon,
 } from '../pixel/PixelIcons';
 import {
+  MultiPetActionEvent,
   QuirkId,
   SandboxBehaviorConfig,
   SandboxRoomCanvas,
   WeatherMode,
 } from './SandboxRoomCanvas';
+import { MultiPetActionType } from './voxel/voxelMultiPetSim';
 import { AvatarSetupPanel } from './AvatarSetupPanel';
 import { ItemStoryPanel } from './ItemStoryPanel';
 
@@ -66,6 +75,9 @@ export interface RoomSwitcherItem {
 interface SandboxGameScreenProps {
   activePet?: SavedPet | null;
   petLook?: HousePetLook | null;
+  pets?: HousePet[];
+  onSavePet?: (pet: HousePet, isNew: boolean) => Promise<void> | void;
+  onDeletePet?: (petId: string) => Promise<void> | void;
   roomOwnerName?: string;
   roomKey?: string;
   isMemberRoom?: boolean;
@@ -90,6 +102,9 @@ interface SandboxGameScreenProps {
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   activePet,
   petLook = null,
+  pets,
+  onSavePet,
+  onDeletePet,
   roomOwnerName,
   roomKey,
   isMemberRoom = false,
@@ -115,12 +130,45 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [avatarPanelOpen, setAvatarPanelOpen] = useState(false);
   const [avatarDraftPreview, setAvatarDraftPreview] = useState<HumanAppearanceTraits | null>(null);
+  const [selectedPetId, setSelectedPetId] = useState<string | null>(null);
+  const [petActionEvent, setPetActionEvent] = useState<MultiPetActionEvent | null>(null);
+  const petActionNonceRef = useRef(0);
+  const [editingPet, setEditingPet] = useState<HousePet | null>(null);
+
+  const livingRoomPets = useMemo<HousePet[]>(() => {
+    if (pets && pets.length > 0) {
+      return pets.slice(0, MAX_HOUSE_PETS);
+    }
+    if (petLook) {
+      return [
+        {
+          ...DEFAULT_HOUSE_PET,
+          look: petLook,
+        },
+      ];
+    }
+    return [DEFAULT_HOUSE_PET];
+  }, [pets, petLook]);
 
   useEffect(() => {
     if (pendingItemName) {
       setSelectedItemId(null);
+      setSelectedPetId(null);
     }
   }, [pendingItemName]);
+
+  useEffect(() => {
+    if (isMemberRoom) {
+      setSelectedPetId(null);
+      setEditingPet(null);
+    }
+  }, [isMemberRoom]);
+
+  useEffect(() => {
+    if (selectedPetId && !livingRoomPets.some((pet) => pet.id === selectedPetId)) {
+      setSelectedPetId(null);
+    }
+  }, [livingRoomPets, selectedPetId]);
 
   useEffect(() => {
     if (selectedItemId && !placedItems.some((item) => item.id === selectedItemId)) {
@@ -131,6 +179,21 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const selectedItem = selectedItemId
     ? placedItems.find((item) => item.id === selectedItemId) ?? null
     : null;
+
+  const selectedPet =
+    !isMemberRoom && selectedPetId
+      ? livingRoomPets.find((pet) => pet.id === selectedPetId) ?? null
+      : null;
+
+  const triggerPetAction = (type: MultiPetActionType) => {
+    if (!selectedPet) return;
+    petActionNonceRef.current += 1;
+    setPetActionEvent({
+      petId: selectedPet.id,
+      type,
+      nonce: petActionNonceRef.current,
+    });
+  };
 
   const [behavior, setBehavior] = useState<SandboxBehaviorConfig>(() =>
     activePet
@@ -263,12 +326,23 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             isMemberRoom ? (avatarDraftPreview ?? memberAvatarTraits) : null
           }
           avatarFocus={avatarPanelOpen && isMemberRoom}
+          pets={isMemberRoom ? undefined : livingRoomPets}
+          selectedPetId={isMemberRoom ? null : selectedPetId}
+          petActionEvent={isMemberRoom ? null : petActionEvent}
+          onSelectPet={
+            isMemberRoom
+              ? undefined
+              : (petId) => {
+                  if (petId) {
+                    setSelectedItemId(null);
+                    setItemsPanelOpen(false);
+                  }
+                  setSelectedPetId(petId);
+                }
+          }
           behavior={behavior}
           customization={effectiveCustomization}
           habitHistory={habitHistory}
-          sleepLightsOff={false}
-          actionEvent={null}
-          soundTestEvent={null}
           resetViewNonce={resetViewNonce}
           onWeatherChange={setWeatherMode}
           onToggleLampFromRoom={handleToggleLampFromRoom}
@@ -279,6 +353,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           onPlaceOnFloor={onPlaceOnFloor}
           onSelectPlacedItem={(itemId) => {
             setItemsPanelOpen(false);
+            setSelectedPetId(null);
             setSelectedItemId(itemId);
           }}
         />
@@ -417,6 +492,63 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               setSelectedItemId(null);
             }}
           />
+        ) : selectedPet && !isMemberRoom ? (
+          <div
+            role="region"
+            aria-label={`${selectedPet.name} actions`}
+            className="absolute bottom-3 inset-x-3 sm:inset-x-auto sm:left-3 z-20 bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 shadow-[4px_4px_0_#1d1b18] flex flex-col gap-2 sm:min-w-[290px]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-pixel-display text-[10px] text-[#1d1b18] uppercase truncate">
+                  {selectedPet.name}
+                </span>
+                <span className="bg-[#d5cdba] border border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[7px] text-[#575045] uppercase shrink-0">
+                  {selectedPet.species === 'cat' ? 'CAT' : 'DOG'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPetId(null)}
+                aria-label="Close pet menu"
+                className="bg-white border-2 border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
+              >
+                X
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => triggerPetAction('feed')}
+                className="pixel-btn-primary flex-1 min-h-[34px] px-2 font-pixel-display text-[8px] cursor-pointer"
+              >
+                FEED
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerPetAction('pet')}
+                className="pixel-btn-surface flex-1 min-h-[34px] px-2 border-2 border-[#1d1b18] font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer"
+              >
+                PET
+              </button>
+              <button
+                type="button"
+                onClick={() => triggerPetAction('play')}
+                className="pixel-btn-surface flex-1 min-h-[34px] px-2 border-2 border-[#1d1b18] font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer"
+              >
+                PLAY
+              </button>
+              {onSavePet ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingPet(selectedPet)}
+                  className="pixel-btn-surface min-h-[34px] px-2.5 border-2 border-[#1d1b18] font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
+                >
+                  EDIT
+                </button>
+              ) : null}
+            </div>
+          </div>
         ) : placedItems.length > 0 && onDeletePlacedItem ? (
           <div className="absolute bottom-2 right-3 z-20 flex flex-col items-end gap-1.5">
             {itemsPanelOpen ? (
@@ -430,6 +562,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                       type="button"
                       onClick={() => {
                         setItemsPanelOpen(false);
+                        setSelectedPetId(null);
                         setSelectedItemId(item.id);
                       }}
                       className="font-pixel-body text-base leading-none text-[#1d1b18] truncate text-left flex-1 cursor-pointer"
@@ -457,6 +590,19 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           </div>
         ) : null}
       </section>
+
+      {editingPet && onSavePet ? (
+        <FamilyPetModal
+          initialPet={editingPet}
+          onSave={onSavePet}
+          onDelete={
+            onDeletePet && (pets ?? []).some((p) => p.id === editingPet.id)
+              ? onDeletePet
+              : undefined
+          }
+          onClose={() => setEditingPet(null)}
+        />
+      ) : null}
 
       {/* Scrollable Pixel Room Switcher */}
       {switcherItems && switcherItems.length > 0 && onSelectRoom ? (

@@ -4,6 +4,19 @@ import { requireHouseMember } from './houseAuth';
 
 const MAX_HOUSE_PETS = 3;
 
+const DEFAULT_HOUSE_PET = {
+  id: 'default-dog',
+  name: 'Pixi',
+  species: 'dog' as const,
+  look: {
+    coat: 'apricot' as const,
+    ears: 'floppy' as const,
+    tail: 'curved' as const,
+    collar: 'red' as const,
+    size: 'medium' as const,
+  },
+};
+
 const petLookValidator = v.object({
   coat: v.union(
     v.literal('apricot'),
@@ -49,9 +62,12 @@ function sanitizePetName(raw: string): string {
 
 export const listPets = query({
   args: {},
-  returns: v.array(housePetValidator),
+  returns: v.object({
+    pets: v.array(housePetValidator),
+    needsDefaultSeed: v.boolean(),
+  }),
   handler: async (ctx) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, house } = await requireHouseMember(ctx);
 
     const docs = await ctx.db
       .query('housePets')
@@ -60,12 +76,46 @@ export const listPets = query({
 
     docs.sort((a, b) => a._creationTime - b._creationTime);
 
-    return docs.map((doc) => ({
-      id: doc.petId,
-      name: doc.name,
-      species: doc.species,
-      look: doc.look,
-    }));
+    return {
+      pets: docs.map((doc) => ({
+        id: doc.petId,
+        name: doc.name,
+        species: doc.species,
+        look: doc.look,
+      })),
+      needsDefaultSeed: !house.petsInitialized && docs.length === 0,
+    };
+  },
+});
+
+export const ensureDefaultPet = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const { houseId, house } = await requireHouseMember(ctx);
+    if (house.petsInitialized) {
+      return null;
+    }
+
+    const existing = await ctx.db
+      .query('housePets')
+      .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+      .first();
+
+    await ctx.db.patch(houseId, { petsInitialized: true });
+
+    if (!existing) {
+      await ctx.db.insert('housePets', {
+        houseId,
+        petId: DEFAULT_HOUSE_PET.id,
+        name: DEFAULT_HOUSE_PET.name,
+        species: DEFAULT_HOUSE_PET.species,
+        look: DEFAULT_HOUSE_PET.look,
+        updatedAt: Date.now(),
+      });
+    }
+
+    return null;
   },
 });
 
@@ -75,10 +125,14 @@ export const upsertPet = mutation({
   },
   returns: housePetValidator,
   handler: async (ctx, args) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, house } = await requireHouseMember(ctx);
     const petId = sanitizePetId(args.pet.id);
     const name = sanitizePetName(args.pet.name);
     const now = Date.now();
+
+    if (!house.petsInitialized) {
+      await ctx.db.patch(houseId, { petsInitialized: true });
+    }
 
     const existing = await ctx.db
       .query('housePets')
@@ -129,8 +183,12 @@ export const deletePet = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, house } = await requireHouseMember(ctx);
     const petId = sanitizePetId(args.petId);
+
+    if (!house.petsInitialized) {
+      await ctx.db.patch(houseId, { petsInitialized: true });
+    }
 
     const existing = await ctx.db
       .query('housePets')

@@ -180,7 +180,7 @@ export function createVoxelEffects(
   });
 
   const zPool: ZzzSlot[] = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     const g = new THREE.Group();
     const topBar = new THREE.Mesh(unitBox, zMat);
     topBar.scale.set(0.24, 0.055, 0.06);
