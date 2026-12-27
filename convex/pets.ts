@@ -1,6 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
-import { requireHouseMember } from './houseAuth';
+import { getHouseMemberOrNull, requireHouseMember } from './houseAuth';
 
 const MAX_HOUSE_PETS = 3;
 
@@ -62,12 +62,19 @@ function sanitizePetName(raw: string): string {
 
 export const listPets = query({
   args: {},
-  returns: v.object({
-    pets: v.array(housePetValidator),
-    needsDefaultSeed: v.boolean(),
-  }),
+  returns: v.union(
+    v.null(),
+    v.object({
+      pets: v.array(housePetValidator),
+      needsDefaultSeed: v.boolean(),
+    }),
+  ),
   handler: async (ctx) => {
-    const { houseId, house } = await requireHouseMember(ctx);
+    const houseCtx = await getHouseMemberOrNull(ctx);
+    if (!houseCtx) {
+      return null;
+    }
+    const { houseId, house } = houseCtx;
 
     const docs = await ctx.db
       .query('housePets')

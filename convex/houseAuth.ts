@@ -10,6 +10,36 @@ export interface HouseMemberContext {
   membership: Doc<'houseMembers'>;
 }
 
+export async function getHouseMemberOrNull(
+  ctx: QueryCtx | MutationCtx,
+): Promise<HouseMemberContext | null> {
+  const userId = await getAuthUserId(ctx);
+  if (userId === null) {
+    return null;
+  }
+
+  const membership = await ctx.db
+    .query('houseMembers')
+    .withIndex('by_userId', (q) => q.eq('userId', userId))
+    .first();
+
+  if (!membership) {
+    return null;
+  }
+
+  const house = await ctx.db.get(membership.houseId);
+  if (!house) {
+    return null;
+  }
+
+  return {
+    userId,
+    houseId: house._id,
+    house,
+    membership,
+  };
+}
+
 export async function requireHouseMember(
   ctx: QueryCtx | MutationCtx,
 ): Promise<HouseMemberContext> {

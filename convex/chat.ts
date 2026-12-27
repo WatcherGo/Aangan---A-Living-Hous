@@ -1,6 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
-import { requireHouseMember } from './houseAuth';
+import { getHouseMemberOrNull, requireHouseMember } from './houseAuth';
 
 const FAMILY_GROUP_ID = 'family-group';
 const MAX_TEXT_LENGTH = 1000;
@@ -46,9 +46,13 @@ export const generateUploadUrl = mutation({
 
 export const listMessages = query({
   args: {},
-  returns: v.array(chatMessageReturnValidator),
+  returns: v.union(v.null(), v.array(chatMessageReturnValidator)),
   handler: async (ctx) => {
-    const { houseId, userId, membership } = await requireHouseMember(ctx);
+    const houseCtx = await getHouseMemberOrNull(ctx);
+    if (!houseCtx) {
+      return null;
+    }
+    const { houseId, userId, membership } = houseCtx;
 
     const recentDocs = await ctx.db
       .query('chatMessages')

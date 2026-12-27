@@ -1,6 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
-import { requireHouseMember } from './houseAuth';
+import { getHouseMemberOrNull, requireHouseMember } from './houseAuth';
 
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 const ALLOWED_LANGUAGE_CODES = new Set([
@@ -222,21 +222,28 @@ function sanitizeTraitsInput(raw: {
 
 export const getHouseState = query({
   args: {},
-  returns: v.object({
-    members: v.array(memberInputValidator),
-    avatars: v.array(
-      v.object({
-        memberId: v.string(),
-        traits: traitsValidator,
-      }),
-    ),
-    claimedMemberId: v.union(v.null(), v.string()),
-    claimedMemberIds: v.array(v.string()),
-    myRole: v.union(v.literal('owner'), v.literal('member')),
-    locations: v.array(memberLocationValidator),
-  }),
+  returns: v.union(
+    v.null(),
+    v.object({
+      members: v.array(memberInputValidator),
+      avatars: v.array(
+        v.object({
+          memberId: v.string(),
+          traits: traitsValidator,
+        }),
+      ),
+      claimedMemberId: v.union(v.null(), v.string()),
+      claimedMemberIds: v.array(v.string()),
+      myRole: v.union(v.literal('owner'), v.literal('member')),
+      locations: v.array(memberLocationValidator),
+    }),
+  ),
   handler: async (ctx) => {
-    const { houseId, membership } = await requireHouseMember(ctx);
+    const houseCtx = await getHouseMemberOrNull(ctx);
+    if (!houseCtx) {
+      return null;
+    }
+    const { houseId, membership } = houseCtx;
 
     const [memberDocs, avatarDocs, houseMemberDocs, locationDocs] = await Promise.all([
       ctx.db

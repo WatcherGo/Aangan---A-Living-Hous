@@ -826,15 +826,59 @@ function AccountWorkspace({
     };
   }, []);
 
-  const houseState = useQuery(api.members.getHouseState, {});
-  const syncedMessages = useQuery(
+  const rawHouseState = useQuery(api.members.getHouseState, {});
+  const lastHouseScopeRef = useRef(houseScope);
+  const lastHouseStateRef = useRef<
+    Exclude<typeof rawHouseState, undefined | null> | null
+  >(null);
+
+  if (lastHouseScopeRef.current !== houseScope) {
+    lastHouseScopeRef.current = houseScope;
+    lastHouseStateRef.current = null;
+  }
+  if (rawHouseState != null) {
+    lastHouseStateRef.current = rawHouseState;
+  }
+  const houseState = rawHouseState ?? lastHouseStateRef.current ?? undefined;
+
+  const rawSyncedMessages = useQuery(
     api.chat.listMessages,
     houseState?.claimedMemberId ? {} : 'skip',
   );
-  const syncedPets = useQuery(
+  const lastMessagesRef = useRef<
+    Exclude<typeof rawSyncedMessages, undefined | null> | null
+  >(null);
+  const rawSyncedPets = useQuery(
     api.pets.listPets,
     houseState?.claimedMemberId ? {} : 'skip',
   );
+  const lastPetsRef = useRef<
+    Exclude<typeof rawSyncedPets, undefined | null> | null
+  >(null);
+
+  const prevScopeForCollectionsRef = useRef(houseScope);
+  if (prevScopeForCollectionsRef.current !== houseScope) {
+    prevScopeForCollectionsRef.current = houseScope;
+    lastMessagesRef.current = null;
+    lastPetsRef.current = null;
+  }
+  if (rawSyncedMessages != null) {
+    lastMessagesRef.current = rawSyncedMessages;
+  }
+  if (rawSyncedPets != null) {
+    lastPetsRef.current = rawSyncedPets;
+  }
+  const syncedMessages =
+    rawSyncedMessages ?? lastMessagesRef.current ?? undefined;
+  const syncedPets = rawSyncedPets ?? lastPetsRef.current ?? undefined;
+
+  useEffect(() => {
+    return () => {
+      lastHouseStateRef.current = null;
+      lastMessagesRef.current = null;
+      lastPetsRef.current = null;
+    };
+  }, []);
   const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
   const claimMember = useMutation(api.members.claimMember);
   const upsertMember = useMutation(api.members.upsertMember);
@@ -1067,9 +1111,13 @@ interface AccountSyncErrorBoundaryProps {
   onSignOut: () => Promise<void>;
 }
 
+const MAX_AUTO_RETRIES = 3;
+const AUTO_RETRY_COOLDOWN_MS = 3000;
+
 interface AccountSyncErrorBoundaryState {
   errorMessage: string | null;
   retryCount: number;
+  autoRetryCount: number;
 }
 
 class AccountSyncErrorBoundary extends Component<
@@ -1079,7 +1127,10 @@ class AccountSyncErrorBoundary extends Component<
   state: AccountSyncErrorBoundaryState = {
     errorMessage: null,
     retryCount: 0,
+    autoRetryCount: 0,
   };
+
+  private lastAutoRetryAt = 0;
 
   static getDerivedStateFromError(error: Error): Partial<AccountSyncErrorBoundaryState> {
     return {
@@ -1087,8 +1138,45 @@ class AccountSyncErrorBoundary extends Component<
     };
   }
 
+  componentDidMount(): void {
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    window.addEventListener('online', this.handleOnline);
+  }
+
+  componentWillUnmount(): void {
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    window.removeEventListener('online', this.handleOnline);
+  }
+
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('[house-sync] query error:', error, info.componentStack);
+  }
+
+  private handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.tryAutoRetry();
+    }
+  };
+
+  private handleOnline = (): void => {
+    if (document.visibilityState !== 'hidden') {
+      this.tryAutoRetry();
+    }
+  };
+
+  private tryAutoRetry(): void {
+    const { errorMessage, autoRetryCount } = this.state;
+    if (!errorMessage) return;
+    if (/Could not find public function/i.test(errorMessage)) return;
+    if (autoRetryCount >= MAX_AUTO_RETRIES) return;
+    const now = Date.now();
+    if (now - this.lastAutoRetryAt < AUTO_RETRY_COOLDOWN_MS) return;
+    this.lastAutoRetryAt = now;
+    this.setState((prev) => ({
+      errorMessage: null,
+      retryCount: prev.retryCount + 1,
+      autoRetryCount: prev.autoRetryCount + 1,
+    }));
   }
 
   render() {
@@ -1110,12 +1198,14 @@ class AccountSyncErrorBoundary extends Component<
             <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  this.lastAutoRetryAt = 0;
                   this.setState((prev) => ({
                     errorMessage: null,
                     retryCount: prev.retryCount + 1,
-                  }))
-                }
+                    autoRetryCount: 0,
+                  }));
+                }}
                 className="pixel-btn-primary w-full min-h-[42px] font-pixel-display text-[10px] cursor-pointer"
               >
                 RETRY
@@ -1148,11 +1238,30 @@ class AccountSyncErrorBoundary extends Component<
 
 function ConvexGate() {
   const { isLoading, isAuthenticated } = useConvexAuth();
+  const authToken = useAuthToken();
   const { signOut } = useAuthActions();
   const [demoMode, setDemoMode] = useState<boolean>(() => getStoredDemoModeFlag());
-  const myHouse = useQuery(api.houses.getMyHouse, isAuthenticated ? {} : 'skip');
+  const rawMyHouse = useQuery(api.houses.getMyHouse, isAuthenticated ? {} : 'skip');
+  const lastHouseRef = useRef<
+    Exclude<typeof rawMyHouse, undefined | null> | null
+  >(null);
+  const signingOutRef = useRef(false);
+
+  if (!isLoading && !isAuthenticated && !authToken) {
+    signingOutRef.current = false;
+    lastHouseRef.current = null;
+  } else if (isAuthenticated && !isLoading && rawMyHouse === null) {
+    lastHouseRef.current = null;
+  } else if (!signingOutRef.current && rawMyHouse) {
+    lastHouseRef.current = rawMyHouse;
+  }
+
+  const myHouse = signingOutRef.current
+    ? undefined
+    : (rawMyHouse ?? lastHouseRef.current ?? undefined);
 
   const handleEnterDemo = () => {
+    lastHouseRef.current = null;
     setStoredDemoModeFlag(true);
     setDemoMode(true);
   };
@@ -1163,9 +1272,15 @@ function ConvexGate() {
   };
 
   const handleSignOut = async () => {
+    signingOutRef.current = true;
+    lastHouseRef.current = null;
     setStoredDemoModeFlag(false);
     setDemoMode(false);
-    await signOut();
+    try {
+      await signOut();
+    } finally {
+      signingOutRef.current = false;
+    }
   };
 
   if (demoMode) {
@@ -1177,6 +1292,29 @@ function ConvexGate() {
         hasConvex={true}
         onExitDemo={handleExitDemo}
       />
+    );
+  }
+
+  if (myHouse) {
+    const accountScope = `house_${myHouse.houseId}`;
+    setActiveStorageScope(accountScope);
+    return (
+      <AccountSyncErrorBoundary
+        key={accountScope}
+        onTryDemo={handleEnterDemo}
+        onSignOut={handleSignOut}
+      >
+        <AccountWorkspace
+          houseScope={accountScope}
+          houseInfo={{
+            name: myHouse.name,
+            inviteCode: myHouse.inviteCode,
+            role: myHouse.role,
+            username: myHouse.username,
+          }}
+          onSignOut={handleSignOut}
+        />
+      </AccountSyncErrorBoundary>
     );
   }
 
@@ -1192,30 +1330,7 @@ function ConvexGate() {
     return <PixelStatusScreen label="LOADING YOUR HOUSE..." />;
   }
 
-  if (myHouse === null) {
-    return <HouseGateScreen onSignOut={handleSignOut} onTryDemo={handleEnterDemo} />;
-  }
-
-  const accountScope = `house_${myHouse.houseId}`;
-  setActiveStorageScope(accountScope);
-  return (
-    <AccountSyncErrorBoundary
-      key={accountScope}
-      onTryDemo={handleEnterDemo}
-      onSignOut={handleSignOut}
-    >
-      <AccountWorkspace
-        houseScope={accountScope}
-        houseInfo={{
-          name: myHouse.name,
-          inviteCode: myHouse.inviteCode,
-          role: myHouse.role,
-          username: myHouse.username,
-        }}
-        onSignOut={handleSignOut}
-      />
-    </AccountSyncErrorBoundary>
-  );
+  return <HouseGateScreen onSignOut={handleSignOut} onTryDemo={handleEnterDemo} />;
 }
 
 export default function App({ hasConvex }: { hasConvex: boolean }) {
