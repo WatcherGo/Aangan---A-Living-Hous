@@ -1,0 +1,538 @@
+import { ConvexError, v } from 'convex/values';
+import { mutation, query } from './_generated/server';
+import { requireHouseMember } from './houseAuth';
+
+const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+const ALLOWED_LANGUAGE_CODES = new Set([
+  'en-IN',
+  'hi-IN',
+  'bn-IN',
+  'ta-IN',
+  'te-IN',
+  'kn-IN',
+  'ml-IN',
+  'mr-IN',
+  'gu-IN',
+  'pa-IN',
+  'od-IN',
+]);
+
+const DEFAULT_ROOM_COLORS = {
+  wall: '#F2E5C6',
+  wallCap: '#DDD0AE',
+  rugBorder: '#9A2E22',
+  rugCenter: '#D9822B',
+  rugSolid: '#C97B2A',
+  rugCheckerAlt: '#9A2E22',
+};
+
+const roomColorsValidator = v.object({
+  wall: v.string(),
+  wallCap: v.string(),
+  rugBorder: v.string(),
+  rugCenter: v.string(),
+  rugSolid: v.string(),
+  rugCheckerAlt: v.string(),
+});
+
+const traitsValidator = v.object({
+  gender: v.union(v.literal('man'), v.literal('woman')),
+  height: v.union(v.literal('short'), v.literal('medium'), v.literal('tall')),
+  faceShape: v.union(v.literal('round'), v.literal('oval'), v.literal('square')),
+  hairStyle: v.union(v.literal('short'), v.literal('long'), v.literal('bun')),
+  hairColor: v.string(),
+  skinTone: v.string(),
+  outfitStyle: v.union(
+    v.literal('saree'),
+    v.literal('kurti'),
+    v.literal('kurta'),
+    v.literal('shirt-pants'),
+  ),
+  dressColor: v.string(),
+});
+
+const memberInputValidator = v.object({
+  id: v.string(),
+  name: v.string(),
+  relation: v.string(),
+  badgeColor: v.string(),
+  kind: v.union(v.literal('human'), v.literal('pet')),
+  defaultLanguageCode: v.string(),
+  voiceSpeaker: v.union(v.literal('priya'), v.literal('shubh')),
+  roomColors: v.optional(roomColorsValidator),
+});
+
+function sanitizeHex(raw: string, fallback: string): string {
+  const trimmed = raw.trim().toUpperCase();
+  return HEX_RE.test(trimmed) ? trimmed : fallback;
+}
+
+function sanitizeMemberId(raw: string): string {
+  const id = raw.trim().slice(0, 48);
+  if (!id || id === 'living-room' || id === 'pet') {
+    throw new ConvexError('Invalid family member ID.');
+  }
+  return id;
+}
+
+function sanitizeRoomColors(raw?: {
+  wall: string;
+  wallCap: string;
+  rugBorder: string;
+  rugCenter: string;
+  rugSolid: string;
+  rugCheckerAlt: string;
+}) {
+  if (!raw) return DEFAULT_ROOM_COLORS;
+  return {
+    wall: sanitizeHex(raw.wall, DEFAULT_ROOM_COLORS.wall),
+    wallCap: sanitizeHex(raw.wallCap, DEFAULT_ROOM_COLORS.wallCap),
+    rugBorder: sanitizeHex(raw.rugBorder, DEFAULT_ROOM_COLORS.rugBorder),
+    rugCenter: sanitizeHex(raw.rugCenter, DEFAULT_ROOM_COLORS.rugCenter),
+    rugSolid: sanitizeHex(raw.rugSolid, DEFAULT_ROOM_COLORS.rugSolid),
+    rugCheckerAlt: sanitizeHex(raw.rugCheckerAlt, DEFAULT_ROOM_COLORS.rugCheckerAlt),
+  };
+}
+
+function sanitizeMemberInput(raw: {
+  id: string;
+  name: string;
+  relation: string;
+  badgeColor: string;
+  kind: 'human' | 'pet';
+  defaultLanguageCode: string;
+  voiceSpeaker: 'priya' | 'shubh';
+  roomColors?: {
+    wall: string;
+    wallCap: string;
+    rugBorder: string;
+    rugCenter: string;
+    rugSolid: string;
+    rugCheckerAlt: string;
+  };
+}) {
+  const memberId = sanitizeMemberId(raw.id);
+  const name = raw.name.trim().slice(0, 32);
+  const relation = raw.relation.trim().slice(0, 32);
+  if (!name) {
+    throw new ConvexError('Enter a member name.');
+  }
+  if (!relation) {
+    throw new ConvexError('Enter a member relation.');
+  }
+  const defaultLanguageCode = ALLOWED_LANGUAGE_CODES.has(raw.defaultLanguageCode)
+    ? raw.defaultLanguageCode
+    : 'en-IN';
+
+  return {
+    memberId,
+    name,
+    relation,
+    badgeColor: sanitizeHex(raw.badgeColor, '#D9822B'),
+    kind: 'human' as const,
+    defaultLanguageCode,
+    voiceSpeaker: raw.voiceSpeaker,
+    roomColors: sanitizeRoomColors(raw.roomColors),
+  };
+}
+
+function sanitizeTraitsInput(raw: {
+  gender: 'man' | 'woman';
+  height: 'short' | 'medium' | 'tall';
+  faceShape: 'round' | 'oval' | 'square';
+  hairStyle: 'short' | 'long' | 'bun';
+  hairColor: string;
+  skinTone: string;
+  outfitStyle: 'saree' | 'kurti' | 'kurta' | 'shirt-pants';
+  dressColor: string;
+}) {
+  const outfitStyle =
+    raw.gender === 'woman'
+      ? raw.outfitStyle === 'saree' || raw.outfitStyle === 'kurti'
+        ? raw.outfitStyle
+        : 'saree'
+      : raw.outfitStyle === 'kurta' || raw.outfitStyle === 'shirt-pants'
+        ? raw.outfitStyle
+        : 'kurta';
+
+  return {
+    gender: raw.gender,
+    height: raw.height,
+    faceShape: raw.faceShape,
+    hairStyle: raw.hairStyle,
+    hairColor: sanitizeHex(raw.hairColor, '#1D1B18'),
+    skinTone: sanitizeHex(raw.skinTone, '#D9A478'),
+    outfitStyle,
+    dressColor: sanitizeHex(raw.dressColor, '#C65A45'),
+  };
+}
+
+export const getHouseState = query({
+  args: {},
+  returns: v.object({
+    members: v.array(memberInputValidator),
+    avatars: v.array(
+      v.object({
+        memberId: v.string(),
+        traits: traitsValidator,
+      }),
+    ),
+    claimedMemberId: v.union(v.null(), v.string()),
+    claimedMemberIds: v.array(v.string()),
+  }),
+  handler: async (ctx) => {
+    const { houseId, membership } = await requireHouseMember(ctx);
+
+    const [memberDocs, avatarDocs, houseMemberDocs] = await Promise.all([
+      ctx.db
+        .query('familyMembers')
+        .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+        .collect(),
+      ctx.db
+        .query('humanAvatars')
+        .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+        .collect(),
+      ctx.db
+        .query('houseMembers')
+        .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+        .collect(),
+    ]);
+
+    memberDocs.sort((a, b) => a._creationTime - b._creationTime);
+    const validMemberIds = new Set(memberDocs.map((doc) => doc.memberId));
+
+    const claimedMemberIds: string[] = [];
+    for (const row of houseMemberDocs) {
+      if (row.claimedMemberId && validMemberIds.has(row.claimedMemberId)) {
+        claimedMemberIds.push(row.claimedMemberId);
+      }
+    }
+
+    const myClaimedMemberId =
+      membership.claimedMemberId && validMemberIds.has(membership.claimedMemberId)
+        ? membership.claimedMemberId
+        : null;
+
+    return {
+      members: memberDocs.map((doc) => ({
+        id: doc.memberId,
+        name: doc.name,
+        relation: doc.relation,
+        badgeColor: doc.badgeColor,
+        kind: doc.kind,
+        defaultLanguageCode: doc.defaultLanguageCode,
+        voiceSpeaker: doc.voiceSpeaker,
+        ...(doc.roomColors ? { roomColors: doc.roomColors } : {}),
+      })),
+      avatars: avatarDocs
+        .filter((doc) => validMemberIds.has(doc.memberId))
+        .map((doc) => ({
+          memberId: doc.memberId,
+          traits: doc.traits,
+        })),
+      claimedMemberId: myClaimedMemberId,
+      claimedMemberIds,
+    };
+  },
+});
+
+export const completeHouseOnboarding = mutation({
+  args: {
+    entries: v.array(
+      v.object({
+        member: memberInputValidator,
+        traits: v.optional(traitsValidator),
+      }),
+    ),
+  },
+  returns: v.object({
+    seeded: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const { houseId } = await requireHouseMember(ctx);
+
+    const existing = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+      .first();
+
+    if (existing) {
+      return { seeded: false };
+    }
+
+    if (args.entries.length === 0 || args.entries.length > 10) {
+      throw new ConvexError('Provide between 1 and 10 initial family members.');
+    }
+
+    const now = Date.now();
+    const seenIds = new Set<string>();
+
+    for (const entry of args.entries) {
+      const cleanMember = sanitizeMemberInput(entry.member);
+      if (seenIds.has(cleanMember.memberId)) {
+        continue;
+      }
+      seenIds.add(cleanMember.memberId);
+
+      await ctx.db.insert('familyMembers', {
+        houseId,
+        ...cleanMember,
+        updatedAt: now,
+      });
+
+      if (entry.traits) {
+        const cleanTraits = sanitizeTraitsInput(entry.traits);
+        await ctx.db.insert('humanAvatars', {
+          houseId,
+          memberId: cleanMember.memberId,
+          traits: cleanTraits,
+          updatedAt: now,
+        });
+      }
+    }
+
+    return { seeded: true };
+  },
+});
+
+export const claimMember = mutation({
+  args: {
+    memberId: v.string(),
+  },
+  returns: v.string(),
+  handler: async (ctx, args) => {
+    const { houseId, membership } = await requireHouseMember(ctx);
+    const memberId = sanitizeMemberId(args.memberId);
+
+    const targetMember = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (!targetMember) {
+      throw new ConvexError('That family member is no longer in this house.');
+    }
+
+    const existingClaimRows = await ctx.db
+      .query('houseMembers')
+      .withIndex('by_houseId_claimedMemberId', (q) =>
+        q.eq('houseId', houseId).eq('claimedMemberId', memberId),
+      )
+      .collect();
+
+    const claimedByOther = existingClaimRows.some((row) => row._id !== membership._id);
+    if (claimedByOther) {
+      throw new ConvexError('That family member is already claimed by another account.');
+    }
+
+    if (membership.claimedMemberId !== memberId) {
+      await ctx.db.patch(membership._id, { claimedMemberId: memberId });
+    }
+
+    return memberId;
+  },
+});
+
+export const upsertMember = mutation({
+  args: {
+    member: memberInputValidator,
+    starterTraits: v.optional(traitsValidator),
+    claimAfterSave: v.optional(v.boolean()),
+  },
+  returns: memberInputValidator,
+  handler: async (ctx, args) => {
+    const { houseId, membership } = await requireHouseMember(ctx);
+    const clean = sanitizeMemberInput(args.member);
+    const now = Date.now();
+
+    const existing = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', clean.memberId),
+      )
+      .first();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        name: clean.name,
+        relation: clean.relation,
+        badgeColor: clean.badgeColor,
+        kind: clean.kind,
+        defaultLanguageCode: clean.defaultLanguageCode,
+        voiceSpeaker: clean.voiceSpeaker,
+        roomColors: clean.roomColors,
+        updatedAt: now,
+      });
+    } else {
+      await ctx.db.insert('familyMembers', {
+        houseId,
+        ...clean,
+        updatedAt: now,
+      });
+
+      if (args.starterTraits) {
+        const existingAvatar = await ctx.db
+          .query('humanAvatars')
+          .withIndex('by_houseId_memberId', (q) =>
+            q.eq('houseId', houseId).eq('memberId', clean.memberId),
+          )
+          .first();
+
+        if (!existingAvatar) {
+          await ctx.db.insert('humanAvatars', {
+            houseId,
+            memberId: clean.memberId,
+            traits: sanitizeTraitsInput(args.starterTraits),
+            updatedAt: now,
+          });
+        }
+      }
+    }
+
+    if (args.claimAfterSave) {
+      const existingClaimRows = await ctx.db
+        .query('houseMembers')
+        .withIndex('by_houseId_claimedMemberId', (q) =>
+          q.eq('houseId', houseId).eq('claimedMemberId', clean.memberId),
+        )
+        .collect();
+
+      const claimedByOther = existingClaimRows.some((row) => row._id !== membership._id);
+      if (claimedByOther) {
+        throw new ConvexError('That family member is already claimed by another account.');
+      }
+
+      await ctx.db.patch(membership._id, { claimedMemberId: clean.memberId });
+    }
+
+    return {
+      id: clean.memberId,
+      name: clean.name,
+      relation: clean.relation,
+      badgeColor: clean.badgeColor,
+      kind: clean.kind,
+      defaultLanguageCode: clean.defaultLanguageCode,
+      voiceSpeaker: clean.voiceSpeaker,
+      roomColors: clean.roomColors,
+    };
+  },
+});
+
+export const deleteMember = mutation({
+  args: {
+    memberId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { houseId } = await requireHouseMember(ctx);
+    const memberId = sanitizeMemberId(args.memberId);
+
+    const existing = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (existing) {
+      await ctx.db.delete(existing._id);
+    }
+
+    const avatar = await ctx.db
+      .query('humanAvatars')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (avatar) {
+      await ctx.db.delete(avatar._id);
+    }
+
+    const claimRows = await ctx.db
+      .query('houseMembers')
+      .withIndex('by_houseId_claimedMemberId', (q) =>
+        q.eq('houseId', houseId).eq('claimedMemberId', memberId),
+      )
+      .collect();
+
+    for (const row of claimRows) {
+      await ctx.db.patch(row._id, { claimedMemberId: undefined });
+    }
+
+    return null;
+  },
+});
+
+export const saveAvatar = mutation({
+  args: {
+    memberId: v.string(),
+    traits: traitsValidator,
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { houseId } = await requireHouseMember(ctx);
+    const memberId = sanitizeMemberId(args.memberId);
+
+    const member = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (!member) {
+      throw new ConvexError('Family member not found in this house.');
+    }
+
+    const cleanTraits = sanitizeTraitsInput(args.traits);
+    const existingAvatar = await ctx.db
+      .query('humanAvatars')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (existingAvatar) {
+      await ctx.db.patch(existingAvatar._id, {
+        traits: cleanTraits,
+        updatedAt: Date.now(),
+      });
+    } else {
+      await ctx.db.insert('humanAvatars', {
+        houseId,
+        memberId,
+        traits: cleanTraits,
+        updatedAt: Date.now(),
+      });
+    }
+
+    return null;
+  },
+});
+
+export const deleteAvatar = mutation({
+  args: {
+    memberId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const { houseId } = await requireHouseMember(ctx);
+    const memberId = sanitizeMemberId(args.memberId);
+
+    const existingAvatar = await ctx.db
+      .query('humanAvatars')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (existingAvatar) {
+      await ctx.db.delete(existingAvatar._id);
+    }
+
+    return null;
+  },
+});

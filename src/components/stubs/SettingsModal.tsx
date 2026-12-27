@@ -7,6 +7,7 @@ export interface HouseAccountInfo {
   inviteCode: string;
   role: 'owner' | 'member';
   username: string | null;
+  claimedMemberName?: string | null;
 }
 
 interface SettingsModalProps {
@@ -108,6 +109,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {houseInfo.name}
               </span>
             </div>
+            {houseInfo.claimedMemberName ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-pixel-display text-[9px] text-[#575045]">YOU</span>
+                <span className="font-pixel-body text-xl text-[#1d1b18] truncate">
+                  {houseInfo.claimedMemberName}
+                </span>
+              </div>
+            ) : null}
             {houseInfo.username ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="font-pixel-display text-[9px] text-[#575045]">ACCOUNT</span>

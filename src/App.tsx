@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from 'react';
 import { useAuthActions } from '@convex-dev/auth/react';
-import { useConvexAuth, useQuery } from 'convex/react';
+import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { ClaimMemberScreen } from './components/auth/ClaimMemberScreen';
 import { HouseGateScreen } from './components/auth/HouseGateScreen';
 import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
@@ -50,6 +51,7 @@ import {
   HumanAppearanceTraits,
   LIVING_ROOM_ID,
   SAMPLE_FAMILY_MEMBERS,
+  SarvamLanguageCode,
 } from './types/family';
 import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
@@ -64,10 +66,20 @@ const NAV_TITLES: Record<BottomNavTab, string> = {
   family: 'FAMILY',
 };
 
+interface MemberSyncAdapter {
+  members: FamilyMember[];
+  avatars: Record<string, HumanAppearanceTraits>;
+  saveMember: (member: FamilyMember, isNew: boolean) => Promise<FamilyMember>;
+  deleteMember: (memberId: string) => Promise<void>;
+  saveAvatar: (memberId: string, traits: HumanAppearanceTraits) => Promise<void>;
+  deleteAvatar: (memberId: string) => Promise<void>;
+}
+
 interface HouseWorkspaceProps {
   mode: 'demo' | 'account';
   hasConvex: boolean;
   houseInfo?: HouseAccountInfo | null;
+  syncedMemberAdapter?: MemberSyncAdapter;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
 }
@@ -76,24 +88,31 @@ function HouseWorkspace({
   mode,
   hasConvex,
   houseInfo,
+  syncedMemberAdapter,
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
-  const [onboardingDone, setOnboardingDone] = useState<boolean>(() => hasCompletedOnboarding());
-  const [membersHydrated, setMembersHydrated] = useState<boolean>(false);
+  const isSyncedAccount = Boolean(syncedMemberAdapter);
+  const [onboardingDone, setOnboardingDone] = useState<boolean>(() =>
+    isSyncedAccount ? true : hasCompletedOnboarding(),
+  );
+  const [membersHydrated, setMembersHydrated] = useState<boolean>(() => isSyncedAccount);
   const [activeNavTab, setActiveNavTab] = useState<BottomNavTab>('home');
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string>(LIVING_ROOM_ID);
   const [chatMemberId, setChatMemberId] = useState<string | null>(null);
   const [createScreen, setCreateScreen] = useState<CreateSubScreen>('none');
   const [savedPets, setSavedPets] = useState<SavedPet[]>([]);
-  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>(() =>
+  const [localFamilyMembers, setLocalFamilyMembers] = useState<FamilyMember[]>(() =>
     hasCompletedOnboarding() ? [] : SAMPLE_FAMILY_MEMBERS,
   );
   const [placedItems, setPlacedItems] = useState<PlacedRoomItem[]>([]);
-  const [humanAvatars, setHumanAvatars] = useState<Record<string, HumanAppearanceTraits>>({});
+  const [localHumanAvatars, setLocalHumanAvatars] = useState<Record<string, HumanAppearanceTraits>>({});
   const [pendingPlacement, setPendingPlacement] = useState<PendingItemPlacement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
+  const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
 
   // Draft multi-angle photos (downscaled <= 384x384 in memory, cleared on save)
   const [draftPhotos, setDraftPhotos] = useState<Partial<Record<PhotoAngle, PetPhoto>>>({});
@@ -123,33 +142,35 @@ function HouseWorkspace({
         // IndexedDB unavailable; keep items in memory only
       });
 
-    getFamilyMembers()
-      .then((members) => {
-        if (mounted) {
-          setFamilyMembers(members);
-          setMembersHydrated(true);
-        }
-      })
-      .catch(() => {
-        if (mounted) {
-          setMembersHydrated(true);
-        }
-      });
+    if (!isSyncedAccount) {
+      getFamilyMembers()
+        .then((members) => {
+          if (mounted) {
+            setLocalFamilyMembers(members);
+            setMembersHydrated(true);
+          }
+        })
+        .catch(() => {
+          if (mounted) {
+            setMembersHydrated(true);
+          }
+        });
 
-    getAllHumanAvatars()
-      .then((avatars) => {
-        if (mounted) {
-          setHumanAvatars(avatars);
-        }
-      })
-      .catch(() => {
-        // IndexedDB unavailable; keep avatars in memory only
-      });
+      getAllHumanAvatars()
+        .then((avatars) => {
+          if (mounted) {
+            setLocalHumanAvatars(avatars);
+          }
+        })
+        .catch(() => {
+          // IndexedDB unavailable; keep avatars in memory only
+        });
+    }
 
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [isSyncedAccount]);
 
   useEffect(() => {
     return () => {
@@ -341,7 +362,11 @@ function HouseWorkspace({
   };
 
   const handleSaveMemberAvatar = async (memberId: string, traits: HumanAppearanceTraits) => {
-    setHumanAvatars((prev) => ({ ...prev, [memberId]: traits }));
+    if (syncedMemberAdapter) {
+      await syncedMemberAdapter.saveAvatar(memberId, traits);
+      return;
+    }
+    setLocalHumanAvatars((prev) => ({ ...prev, [memberId]: traits }));
     try {
       await saveHumanAvatar(memberId, traits);
     } catch (err) {
@@ -350,7 +375,11 @@ function HouseWorkspace({
   };
 
   const handleDeleteMemberAvatar = async (memberId: string) => {
-    setHumanAvatars((prev) => {
+    if (syncedMemberAdapter) {
+      await syncedMemberAdapter.deleteAvatar(memberId);
+      return;
+    }
+    setLocalHumanAvatars((prev) => {
       const next = { ...prev };
       delete next[memberId];
       return next;
@@ -363,15 +392,27 @@ function HouseWorkspace({
   };
 
   const handleSaveFamilyMember = async (member: FamilyMember, isNew: boolean) => {
+    if (syncedMemberAdapter) {
+      const saved = await syncedMemberAdapter.saveMember(member, isNew);
+      if (isNew) {
+        setSelectedMember(saved);
+        setActiveRoomId(saved.id);
+        setActiveNavTab('family');
+      } else if (selectedMember?.id === saved.id) {
+        setSelectedMember(saved);
+      }
+      return;
+    }
+
     const saved = await saveFamilyMember(member);
-    setFamilyMembers((prev) =>
+    setLocalFamilyMembers((prev) =>
       isNew
         ? [...prev, saved]
         : prev.map((entry) => (entry.id === saved.id ? saved : entry)),
     );
     if (isNew) {
       const starterTraits = suggestTraitsForMember(saved);
-      setHumanAvatars((prev) => ({ ...prev, [saved.id]: starterTraits }));
+      setLocalHumanAvatars((prev) => ({ ...prev, [saved.id]: starterTraits }));
       void saveHumanAvatar(saved.id, starterTraits).catch(() => {
         // Keep starter traits in memory if IndexedDB write fails
       });
@@ -384,14 +425,18 @@ function HouseWorkspace({
   };
 
   const handleDeleteFamilyMember = async (memberId: string) => {
-    await deleteFamilyMember(memberId);
-    setFamilyMembers((prev) => prev.filter((member) => member.id !== memberId));
-    setHumanAvatars((prev) => {
-      const next = { ...prev };
-      delete next[memberId];
-      return next;
-    });
-    void deleteHumanAvatar(memberId).catch(() => {});
+    if (syncedMemberAdapter) {
+      await syncedMemberAdapter.deleteMember(memberId);
+    } else {
+      await deleteFamilyMember(memberId);
+      setLocalFamilyMembers((prev) => prev.filter((member) => member.id !== memberId));
+      setLocalHumanAvatars((prev) => {
+        const next = { ...prev };
+        delete next[memberId];
+        return next;
+      });
+      void deleteHumanAvatar(memberId).catch(() => {});
+    }
 
     const roomItems = placedItems.filter((item) => item.roomId === memberId);
     if (roomItems.length > 0) {
@@ -426,8 +471,8 @@ function HouseWorkspace({
     }
 
     markOnboardingCompleted();
-    setFamilyMembers(savedMembers);
-    setHumanAvatars((prev) => ({ ...prev, ...avatarEntries }));
+    setLocalFamilyMembers(savedMembers);
+    setLocalHumanAvatars((prev) => ({ ...prev, ...avatarEntries }));
     setMembersHydrated(true);
     setActiveRoomId(LIVING_ROOM_ID);
     setActiveNavTab('home');
@@ -444,7 +489,7 @@ function HouseWorkspace({
       console.warn('[onboarding] sample seed failed:', err instanceof Error ? err.message : err);
     }
     markOnboardingCompleted();
-    setFamilyMembers(sampleMembers);
+    setLocalFamilyMembers(sampleMembers);
     setMembersHydrated(true);
     setActiveRoomId(LIVING_ROOM_ID);
     setActiveNavTab('home');
@@ -472,16 +517,24 @@ function HouseWorkspace({
     .map((angle) => draftPhotos[angle])
     .filter((photo): photo is PetPhoto => Boolean(photo));
 
+  const resolvedSelectedMember = selectedMember
+    ? selectedMember.kind === 'pet'
+      ? petMember
+      : familyMembers.find((member) => member.id === selectedMember.id) ?? null
+    : null;
+
   const showHomeRoom = createScreen === 'none' && activeNavTab === 'home';
   const showFamilyRoom =
-    createScreen === 'none' && activeNavTab === 'family' && selectedMember !== null;
+    createScreen === 'none' && activeNavTab === 'family' && resolvedSelectedMember !== null;
 
   const activeRoomMember =
     activeRoomId === LIVING_ROOM_ID
       ? null
       : familyMembers.find((member) => member.id === activeRoomId) ?? null;
 
-  if (!onboardingDone) {
+  const effectiveRoomId = activeRoomMember ? activeRoomMember.id : LIVING_ROOM_ID;
+
+  if (!isSyncedAccount && !onboardingDone) {
     return (
       <OnboardingScreen
         onComplete={handleCompleteOnboarding}
@@ -527,14 +580,14 @@ function HouseWorkspace({
           </>
         ) : showHomeRoom || showFamilyRoom ? (
           <SandboxGameScreen
-            key={activeRoomId}
-            roomKey={activeRoomId}
+            key={effectiveRoomId}
+            roomKey={effectiveRoomId}
             isMemberRoom={activeRoomMember !== null}
             roomColorOverrides={activeRoomMember?.roomColors}
             activePet={activePet}
             roomOwnerName={activeRoomMember ? activeRoomMember.name : 'LIVING ROOM'}
             switcherItems={roomSwitcherItems}
-            activeRoomId={activeRoomId}
+            activeRoomId={effectiveRoomId}
             onSelectRoom={handleSelectRoom}
             hasBottomNav
             onOpenSettings={showHomeRoom ? () => setSettingsOpen(true) : undefined}
@@ -549,9 +602,9 @@ function HouseWorkspace({
             }
             onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
             onBackToUploadSetup={() => setCreateScreen('upload-photos')}
-            placedItems={placedItems.filter((item) => item.roomId === activeRoomId)}
+            placedItems={placedItems.filter((item) => item.roomId === effectiveRoomId)}
             pendingItemName={
-              pendingPlacement && pendingPlacement.roomId === activeRoomId
+              pendingPlacement && pendingPlacement.roomId === effectiveRoomId
                 ? pendingPlacement.name
                 : null
             }
@@ -641,6 +694,216 @@ function PixelStatusScreen({ label }: { label: string }) {
   );
 }
 
+interface AccountWorkspaceProps {
+  houseScope: string;
+  houseInfo: HouseAccountInfo;
+  onSignOut: () => Promise<void>;
+}
+
+function AccountWorkspace({
+  houseScope,
+  houseInfo,
+  onSignOut,
+}: AccountWorkspaceProps) {
+  const houseState = useQuery(api.members.getHouseState, {});
+  const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
+  const claimMember = useMutation(api.members.claimMember);
+  const upsertMember = useMutation(api.members.upsertMember);
+  const deleteMember = useMutation(api.members.deleteMember);
+  const saveAvatar = useMutation(api.members.saveAvatar);
+  const deleteAvatar = useMutation(api.members.deleteAvatar);
+
+  const members: FamilyMember[] = useMemo(
+    () =>
+      (houseState?.members ?? []).map((member) => ({
+        ...member,
+        defaultLanguageCode: member.defaultLanguageCode as SarvamLanguageCode,
+      })),
+    [houseState?.members],
+  );
+
+  const avatarsRecord: Record<string, HumanAppearanceTraits> = useMemo(() => {
+    const map: Record<string, HumanAppearanceTraits> = {};
+    for (const item of houseState?.avatars ?? []) {
+      map[item.memberId] = item.traits;
+    }
+    return map;
+  }, [houseState?.avatars]);
+
+  const syncedAdapter: MemberSyncAdapter = useMemo(
+    () => ({
+      members,
+      avatars: avatarsRecord,
+      saveMember: async (member, isNew) => {
+        const saved = await upsertMember({
+          member,
+          starterTraits: isNew ? suggestTraitsForMember(member) : undefined,
+        });
+        return {
+          ...saved,
+          defaultLanguageCode: saved.defaultLanguageCode as SarvamLanguageCode,
+        };
+      },
+      deleteMember: async (memberId) => {
+        await deleteMember({ memberId });
+      },
+      saveAvatar: async (memberId, traits) => {
+        await saveAvatar({ memberId, traits });
+      },
+      deleteAvatar: async (memberId) => {
+        await deleteAvatar({ memberId });
+      },
+    }),
+    [members, avatarsRecord, upsertMember, deleteMember, saveAvatar, deleteAvatar],
+  );
+
+  if (houseState === undefined) {
+    return <PixelStatusScreen label="LOADING HOUSE STATE..." />;
+  }
+
+  if (members.length === 0) {
+    return (
+      <OnboardingScreen
+        onComplete={async (entries) => {
+          await completeHouseOnboarding({
+            entries: entries.map((entry) => ({
+              member: entry.member,
+              traits: entry.traits,
+            })),
+          });
+        }}
+        onSkip={async () => {
+          await completeHouseOnboarding({
+            entries: SAMPLE_FAMILY_MEMBERS.map((member) => ({ member })),
+          });
+        }}
+      />
+    );
+  }
+
+  if (!houseState.claimedMemberId) {
+    return (
+      <ClaimMemberScreen
+        houseName={houseInfo.name}
+        members={members}
+        claimedMemberIds={houseState.claimedMemberIds}
+        onClaimMember={async (memberId) => {
+          await claimMember({ memberId });
+        }}
+        onCreateAndClaimMember={async (member) => {
+          await upsertMember({
+            member,
+            starterTraits: suggestTraitsForMember(member),
+            claimAfterSave: true,
+          });
+        }}
+        onSignOut={onSignOut}
+      />
+    );
+  }
+
+  const claimedMember = members.find((m) => m.id === houseState.claimedMemberId) ?? null;
+
+  return (
+    <HouseWorkspace
+      key={houseScope}
+      mode="account"
+      hasConvex={true}
+      houseInfo={{
+        ...houseInfo,
+        claimedMemberName: claimedMember?.name ?? null,
+      }}
+      syncedMemberAdapter={syncedAdapter}
+      onSignOut={onSignOut}
+    />
+  );
+}
+
+interface AccountSyncErrorBoundaryProps {
+  children: ReactNode;
+  onTryDemo: () => void;
+  onSignOut: () => Promise<void>;
+}
+
+interface AccountSyncErrorBoundaryState {
+  errorMessage: string | null;
+  retryCount: number;
+}
+
+class AccountSyncErrorBoundary extends Component<
+  AccountSyncErrorBoundaryProps,
+  AccountSyncErrorBoundaryState
+> {
+  state: AccountSyncErrorBoundaryState = {
+    errorMessage: null,
+    retryCount: 0,
+  };
+
+  static getDerivedStateFromError(error: Error): Partial<AccountSyncErrorBoundaryState> {
+    return {
+      errorMessage: error.message || 'Could not load house sync from Convex.',
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[house-sync] query error:', error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.errorMessage) {
+      const isMissingFunction = /Could not find public function/i.test(
+        this.state.errorMessage,
+      );
+      return (
+        <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4">
+          <div className="w-full max-w-[420px] bg-[#f6f2e8] pixel-box p-5 flex flex-col gap-3">
+            <h1 className="font-pixel-display text-xs text-[#1d1b18]">
+              {isMissingFunction ? 'CONVEX DEPLOY NEEDED' : 'SYNC ERROR'}
+            </h1>
+            <p className="font-pixel-body text-xl text-[#575045] leading-snug">
+              {isMissingFunction
+                ? 'The latest Convex backend functions (members:getHouseState) are not deployed yet. Push to main or run npx convex deploy, then tap Retry.'
+                : this.state.errorMessage}
+            </p>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  this.setState((prev) => ({
+                    errorMessage: null,
+                    retryCount: prev.retryCount + 1,
+                  }))
+                }
+                className="pixel-btn-primary w-full min-h-[42px] font-pixel-display text-[10px] cursor-pointer"
+              >
+                RETRY
+              </button>
+              <button
+                type="button"
+                onClick={this.props.onTryDemo}
+                className="pixel-btn-surface w-full min-h-[40px] font-pixel-display text-[9px] cursor-pointer"
+              >
+                TRY DEMO INSTEAD
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void this.props.onSignOut();
+                }}
+                className="pixel-btn-surface w-full min-h-[40px] font-pixel-display text-[9px] cursor-pointer"
+              >
+                SIGN OUT
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return <div key={this.state.retryCount}>{this.props.children}</div>;
+  }
+}
+
 function ConvexGate() {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const { signOut } = useAuthActions();
@@ -694,18 +957,22 @@ function ConvexGate() {
   const accountScope = `house_${myHouse.houseId}`;
   setActiveStorageScope(accountScope);
   return (
-    <HouseWorkspace
+    <AccountSyncErrorBoundary
       key={accountScope}
-      mode="account"
-      hasConvex={true}
-      houseInfo={{
-        name: myHouse.name,
-        inviteCode: myHouse.inviteCode,
-        role: myHouse.role,
-        username: myHouse.username,
-      }}
+      onTryDemo={handleEnterDemo}
       onSignOut={handleSignOut}
-    />
+    >
+      <AccountWorkspace
+        houseScope={accountScope}
+        houseInfo={{
+          name: myHouse.name,
+          inviteCode: myHouse.inviteCode,
+          role: myHouse.role,
+          username: myHouse.username,
+        }}
+        onSignOut={handleSignOut}
+      />
+    </AccountSyncErrorBoundary>
   );
 }
 

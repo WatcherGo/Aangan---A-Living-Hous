@@ -1,6 +1,31 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
+const roomColorsValidator = v.object({
+  wall: v.string(),
+  wallCap: v.string(),
+  rugBorder: v.string(),
+  rugCenter: v.string(),
+  rugSolid: v.string(),
+  rugCheckerAlt: v.string(),
+});
+
+const humanTraitsValidator = v.object({
+  gender: v.union(v.literal('man'), v.literal('woman')),
+  height: v.union(v.literal('short'), v.literal('medium'), v.literal('tall')),
+  faceShape: v.union(v.literal('round'), v.literal('oval'), v.literal('square')),
+  hairStyle: v.union(v.literal('short'), v.literal('long'), v.literal('bun')),
+  hairColor: v.string(),
+  skinTone: v.string(),
+  outfitStyle: v.union(
+    v.literal('saree'),
+    v.literal('kurti'),
+    v.literal('kurta'),
+    v.literal('shirt-pants'),
+  ),
+  dressColor: v.string(),
+});
+
 export default defineSchema({
   users: defineTable({
     username: v.string(),
@@ -16,9 +41,33 @@ export default defineSchema({
     houseId: v.id('houses'),
     userId: v.id('users'),
     role: v.union(v.literal('owner'), v.literal('member')),
+    claimedMemberId: v.optional(v.string()),
     joinedAt: v.number(),
   })
     .index('by_userId', ['userId'])
     .index('by_houseId', ['houseId'])
-    .index('by_houseId_userId', ['houseId', 'userId']),
+    .index('by_houseId_userId', ['houseId', 'userId'])
+    .index('by_houseId_claimedMemberId', ['houseId', 'claimedMemberId']),
+  familyMembers: defineTable({
+    houseId: v.id('houses'),
+    memberId: v.string(),
+    name: v.string(),
+    relation: v.string(),
+    badgeColor: v.string(),
+    kind: v.union(v.literal('human'), v.literal('pet')),
+    defaultLanguageCode: v.string(),
+    voiceSpeaker: v.union(v.literal('priya'), v.literal('shubh')),
+    roomColors: v.optional(roomColorsValidator),
+    updatedAt: v.number(),
+  })
+    .index('by_houseId', ['houseId'])
+    .index('by_houseId_memberId', ['houseId', 'memberId']),
+  humanAvatars: defineTable({
+    houseId: v.id('houses'),
+    memberId: v.string(),
+    traits: humanTraitsValidator,
+    updatedAt: v.number(),
+  })
+    .index('by_houseId', ['houseId'])
+    .index('by_houseId_memberId', ['houseId', 'memberId']),
 });
