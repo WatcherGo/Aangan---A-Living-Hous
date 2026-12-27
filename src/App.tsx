@@ -2,13 +2,14 @@ import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useState } from 'r
 import { useAuthActions } from '@convex-dev/auth/react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
+import { Id } from '../convex/_generated/dataModel';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { ClaimMemberScreen } from './components/auth/ClaimMemberScreen';
 import { HouseGateScreen } from './components/auth/HouseGateScreen';
 import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
 import { VideoCaptureScreen } from './components/create/VideoCaptureScreen';
-import { ChatScreen } from './components/chat/ChatScreen';
+import { ChatScreen, ChatSyncAdapter } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
 import { PixelBottomNavbar } from './components/layout/PixelBottomNavbar';
 import { PixelHeader } from './components/layout/PixelHeader';
@@ -53,6 +54,7 @@ import {
   SAMPLE_FAMILY_MEMBERS,
   SarvamLanguageCode,
 } from './types/family';
+import { ChatMessage } from './types/chat';
 import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
 import { EphemeralVideoClip, PetPhoto, PhotoAngle, SavedPet } from './types/pet';
@@ -80,6 +82,7 @@ interface HouseWorkspaceProps {
   hasConvex: boolean;
   houseInfo?: HouseAccountInfo | null;
   syncedMemberAdapter?: MemberSyncAdapter;
+  syncedChatAdapter?: ChatSyncAdapter;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
 }
@@ -89,6 +92,7 @@ function HouseWorkspace({
   hasConvex,
   houseInfo,
   syncedMemberAdapter,
+  syncedChatAdapter,
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
@@ -634,6 +638,7 @@ function HouseWorkspace({
                 <ChatScreen
                   members={familyMembers}
                   initialMemberId={chatMemberId}
+                  chatSync={syncedChatAdapter}
                   onVisitMemberRoom={(member) => {
                     setActiveNavTab('family');
                     setSelectedMember(member);
@@ -694,6 +699,21 @@ function PixelStatusScreen({ label }: { label: string }) {
   );
 }
 
+const MAX_CHAT_AUDIO_BYTES = 5 * 1024 * 1024;
+
+function base64ToWavBlob(audioBase64: string): Blob {
+  const binary = window.atob(audioBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'audio/wav' });
+  if (blob.size <= 0 || blob.size > MAX_CHAT_AUDIO_BYTES) {
+    throw new Error('Generated voice clip exceeds the 5 MB upload limit.');
+  }
+  return blob;
+}
+
 interface AccountWorkspaceProps {
   houseScope: string;
   houseInfo: HouseAccountInfo;
@@ -706,12 +726,18 @@ function AccountWorkspace({
   onSignOut,
 }: AccountWorkspaceProps) {
   const houseState = useQuery(api.members.getHouseState, {});
+  const syncedMessages = useQuery(
+    api.chat.listMessages,
+    houseState?.claimedMemberId ? {} : 'skip',
+  );
   const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
   const claimMember = useMutation(api.members.claimMember);
   const upsertMember = useMutation(api.members.upsertMember);
   const deleteMember = useMutation(api.members.deleteMember);
   const saveAvatar = useMutation(api.members.saveAvatar);
   const deleteAvatar = useMutation(api.members.deleteAvatar);
+  const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
+  const sendChatMessage = useMutation(api.chat.sendMessage);
 
   const members: FamilyMember[] = useMemo(
     () =>
@@ -755,6 +781,59 @@ function AccountWorkspace({
       },
     }),
     [members, avatarsRecord, upsertMember, deleteMember, saveAvatar, deleteAvatar],
+  );
+
+  const mappedMessages: ChatMessage[] = useMemo(
+    () =>
+      (syncedMessages ?? []).map((msg) => ({
+        id: msg.id,
+        threadId: msg.threadId,
+        senderName: msg.senderName,
+        isOwnMessage: msg.isOwnMessage,
+        recipientLabel: msg.recipientLabel,
+        originalText: msg.originalText,
+        translatedText: msg.translatedText,
+        targetLanguageCode: msg.targetLanguageCode as SarvamLanguageCode,
+        audioUrl: msg.audioUrl,
+        createdAtIso: msg.createdAtIso,
+      })),
+    [syncedMessages],
+  );
+
+  const syncedChatAdapter: ChatSyncAdapter = useMemo(
+    () => ({
+      messages: mappedMessages,
+      isLoading: syncedMessages === undefined,
+      sendTranslatedMessage: async (input) => {
+        const audioBlob = base64ToWavBlob(input.audioBase64);
+        const uploadUrl = await generateUploadUrl({});
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'audio/wav' },
+          body: audioBlob,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Could not upload voice audio to Convex storage.');
+        }
+        const uploadJson = (await uploadRes.json()) as {
+          storageId?: Id<'_storage'>;
+        };
+        if (!uploadJson.storageId) {
+          throw new Error('Audio upload did not return a storage ID.');
+        }
+
+        await sendChatMessage({
+          threadId: input.threadId,
+          recipientLabel: input.recipientLabel,
+          originalText: input.originalText,
+          translatedText: input.translatedText,
+          targetLanguageCode: input.targetLanguageCode,
+          speaker: input.speaker,
+          audioStorageId: uploadJson.storageId,
+        });
+      },
+    }),
+    [mappedMessages, syncedMessages, generateUploadUrl, sendChatMessage],
   );
 
   if (houseState === undefined) {
@@ -814,6 +893,7 @@ function AccountWorkspace({
         claimedMemberName: claimedMember?.name ?? null,
       }}
       syncedMemberAdapter={syncedAdapter}
+      syncedChatAdapter={syncedChatAdapter}
       onSignOut={onSignOut}
     />
   );
@@ -862,7 +942,7 @@ class AccountSyncErrorBoundary extends Component<
             </h1>
             <p className="font-pixel-body text-xl text-[#575045] leading-snug">
               {isMissingFunction
-                ? 'The latest Convex backend functions (members:getHouseState) are not deployed yet. Push to main or run npx convex deploy, then tap Retry.'
+                ? 'The latest Convex backend functions are not deployed yet. Push to main or run npx convex deploy, then tap Retry.'
                 : this.state.errorMessage}
             </p>
             <div className="flex flex-col gap-2 pt-1">

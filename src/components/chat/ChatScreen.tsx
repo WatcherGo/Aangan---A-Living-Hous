@@ -25,9 +25,24 @@ import { getScopedName } from '../../services/storageScope';
 
 const STORAGE_KEY_BASE = 'aangan_chat_messages_v2';
 
+export interface ChatSyncAdapter {
+  messages: ChatMessage[];
+  isLoading: boolean;
+  sendTranslatedMessage: (input: {
+    threadId: ChatThreadId;
+    recipientLabel: string;
+    originalText: string;
+    translatedText: string;
+    targetLanguageCode: SarvamLanguageCode;
+    speaker: 'priya' | 'shubh';
+    audioBase64: string;
+  }) => Promise<void>;
+}
+
 interface ChatScreenProps {
   members: FamilyMember[];
   initialMemberId?: string | null;
+  chatSync?: ChatSyncAdapter;
   onVisitMemberRoom: (member: FamilyMember) => void;
 }
 
@@ -47,6 +62,7 @@ function loadInitialMessages(): ChatMessage[] {
 export const ChatScreen: React.FC<ChatScreenProps> = ({
   members,
   initialMemberId,
+  chatSync,
   onVisitMemberRoom,
 }) => {
   const initialThread: ChatThreadId =
@@ -66,7 +82,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     activeMember?.defaultLanguageCode || 'hi-IN',
   );
   const [draftText, setDraftText] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>(loadInitialMessages);
+  const [localMessages, setLocalMessages] = useState<ChatMessage[]>(() =>
+    chatSync ? [] : loadInitialMessages(),
+  );
+  const messages = chatSync ? chatSync.messages : localMessages;
+  const isLoadingMessages = Boolean(chatSync?.isLoading);
 
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -96,15 +116,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   }, [initialMemberId, members]);
 
   useEffect(() => {
+    if (chatSync) return;
     try {
       window.localStorage.setItem(
         getScopedName(STORAGE_KEY_BASE),
-        JSON.stringify(messages.slice(-50)),
+        JSON.stringify(localMessages.slice(-50)),
       );
     } catch {
       // Ignore storage quota issues
     }
-  }, [messages]);
+  }, [chatSync, localMessages]);
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: 'auto' });
@@ -158,8 +179,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       return;
     }
 
+    const source = message.audioUrl
+      ? message.audioUrl
+      : message.audioBase64
+        ? `data:audio/wav;base64,${message.audioBase64}`
+        : null;
+
+    if (!source) {
+      setErrorMessage('Voice audio is unavailable for this message.');
+      return;
+    }
+
     stopAudioPlayback();
-    const audio = new Audio(`data:audio/wav;base64,${message.audioBase64}`);
+    const audio = new Audio(source);
     audioRef.current = audio;
     setPlayingMessageId(message.id);
 
@@ -198,18 +230,30 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         speaker,
       });
 
-      const nextMessage: ChatMessage = {
-        id: result.requestId || `${Date.now()}`,
-        threadId: activeThreadId,
-        recipientLabel,
-        originalText: trimmed,
-        translatedText: result.translatedText,
-        targetLanguageCode: result.targetLanguageCode,
-        audioBase64: result.audioBase64,
-        createdAtIso: new Date().toISOString(),
-      };
+      if (chatSync) {
+        await chatSync.sendTranslatedMessage({
+          threadId: activeThreadId,
+          recipientLabel,
+          originalText: trimmed,
+          translatedText: result.translatedText,
+          targetLanguageCode: result.targetLanguageCode,
+          speaker,
+          audioBase64: result.audioBase64,
+        });
+      } else {
+        const nextMessage: ChatMessage = {
+          id: result.requestId || `${Date.now()}`,
+          threadId: activeThreadId,
+          recipientLabel,
+          originalText: trimmed,
+          translatedText: result.translatedText,
+          targetLanguageCode: result.targetLanguageCode,
+          audioBase64: result.audioBase64,
+          createdAtIso: new Date().toISOString(),
+        };
 
-      setMessages((prev) => [...prev, nextMessage]);
+        setLocalMessages((prev) => [...prev, nextMessage]);
+      }
       setDraftText('');
     } catch (err) {
       setErrorMessage(
@@ -370,7 +414,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         {/* Scrollable Message Thread */}
         <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
           <div className="max-w-2xl mx-auto flex flex-col gap-3">
-            {threadMessages.length === 0 ? (
+            {isLoadingMessages ? (
+              <div className="bg-[#f6f2e8] pixel-box p-6 text-center my-8">
+                <p className="font-pixel-display text-[10px] text-[#575045]">
+                  LOADING MESSAGES...
+                </p>
+              </div>
+            ) : threadMessages.length === 0 ? (
               <div className="bg-[#f6f2e8] pixel-box p-6 flex flex-col items-center text-center gap-3 my-8">
                 <div
                   className="w-14 h-14 border-2 border-[#1d1b18] flex items-center justify-center text-[#1e2819]"

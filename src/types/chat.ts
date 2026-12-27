@@ -8,11 +8,14 @@ export type ChatThreadId = typeof FAMILY_GROUP_ID | string;
 export interface ChatMessage {
   id: string;
   threadId: ChatThreadId;
+  senderName?: string;
+  isOwnMessage?: boolean;
   recipientLabel: string;
   originalText: string;
   translatedText: string;
   targetLanguageCode: SarvamLanguageCode;
-  audioBase64: string;
+  audioBase64?: string;
+  audioUrl?: string | null;
   createdAtIso: string;
 }
 

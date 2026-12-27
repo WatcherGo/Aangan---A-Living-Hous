@@ -70,4 +70,20 @@ export default defineSchema({
   })
     .index('by_houseId', ['houseId'])
     .index('by_houseId_memberId', ['houseId', 'memberId']),
+  chatMessages: defineTable({
+    houseId: v.id('houses'),
+    threadId: v.string(),
+    senderUserId: v.id('users'),
+    senderMemberId: v.optional(v.string()),
+    senderName: v.string(),
+    recipientLabel: v.string(),
+    originalText: v.string(),
+    translatedText: v.string(),
+    targetLanguageCode: v.string(),
+    speaker: v.union(v.literal('priya'), v.literal('shubh')),
+    audioStorageId: v.id('_storage'),
+    createdAt: v.number(),
+  })
+    .index('by_houseId_createdAt', ['houseId', 'createdAt'])
+    .index('by_houseId_threadId_createdAt', ['houseId', 'threadId', 'createdAt']),
 });
