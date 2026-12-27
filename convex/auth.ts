@@ -8,11 +8,12 @@ import type {
 import { ConvexError, GenericId, ObjectType, PropertyValidators, Validator, v } from 'convex/values';
 import { setupConvexAuth } from '@convex-dev/auth/server';
 import { components, internal } from './_generated/api';
+import { isCommonPassword } from './commonPasswords';
 
-const MIN_USERNAME_LENGTH = 2;
-const MAX_USERNAME_LENGTH = 40;
+const MAX_EMAIL_LENGTH = 100;
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 100;
+const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 
 const vTokenBundle = v.object({
   accessToken: v.string(),
@@ -116,18 +117,15 @@ type AuthWithBind = ReturnType<typeof setupConvexAuth<'users'>> & {
   };
 };
 
-function validateUsernameInput(username: string) {
-  if (/^\s|\s$/u.test(username)) {
-    return { error: 'USERNAME_HAS_SURROUNDING_WHITESPACE' as const };
+function validateEmailInput(email: string) {
+  const codePointCount = [...email.normalize('NFC')].length;
+  if (codePointCount === 0) {
+    return { error: 'USERNAME_TOO_SHORT' as const, minimumLength: 3 };
   }
-  const codePointCount = [...username.normalize('NFC')].length;
-  if (codePointCount < MIN_USERNAME_LENGTH) {
-    return { error: 'USERNAME_TOO_SHORT' as const, minimumLength: MIN_USERNAME_LENGTH };
+  if (codePointCount > MAX_EMAIL_LENGTH) {
+    return { error: 'USERNAME_TOO_LONG' as const, maximumLength: MAX_EMAIL_LENGTH };
   }
-  if (codePointCount > MAX_USERNAME_LENGTH) {
-    return { error: 'USERNAME_TOO_LONG' as const, maximumLength: MAX_USERNAME_LENGTH };
-  }
-  if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
+  if (!EMAIL_RE.test(email)) {
     return { error: 'USERNAME_HAS_INVALID_CHARACTERS' as const };
   }
   return null;
@@ -143,6 +141,9 @@ function validatePasswordInput(password: string) {
   }
   if (codePointCount > MAX_PASSWORD_LENGTH) {
     return { error: 'PASSWORD_TOO_LONG' as const, maximumLength: MAX_PASSWORD_LENGTH };
+  }
+  if (isCommonPassword(password)) {
+    return { error: 'PASSWORD_TOO_COMMON' as const };
   }
   return null;
 }
@@ -162,9 +163,10 @@ export const signUpWithUsernamePassword = authMutation({
   },
   returns: vSignUpResult,
   handler: async (ctx, { username, password }) => {
-    const usernameError = validateUsernameInput(username);
-    if (usernameError !== null) {
-      return { status: 'error' as const, userError: usernameError };
+    const email = username.trim().toLowerCase();
+    const emailError = validateEmailInput(email);
+    if (emailError !== null) {
+      return { status: 'error' as const, userError: emailError };
     }
 
     const passwordError = validatePasswordInput(password);
@@ -173,7 +175,7 @@ export const signUpWithUsernamePassword = authMutation({
     }
 
     const existing = await ctx.runQuery(components.authUsername.public.getUserIdByUsername, {
-      username,
+      username: email,
     });
     if (existing !== null) {
       return {
@@ -183,13 +185,13 @@ export const signUpWithUsernamePassword = authMutation({
     }
 
     const tokens = await ctx.convexAuth.completeSignUp({
-      profile: { username },
+      profile: { username: email },
       authenticatedBy: components.authPassword,
     });
 
     const setUsernameResult = await ctx.runMutation(components.authUsername.public.setUsername, {
       userId: tokens.userId,
-      username,
+      username: email,
     });
     if (!setUsernameResult.success) {
       throw new ConvexError(setUsernameResult.userError);
@@ -219,9 +221,16 @@ export const signInWithUsernamePassword = authMutation({
   },
   returns: vSignInResult,
   handler: async (ctx, { username, password }) => {
-    const trimmedUsername = username.trim();
+    const email = username.trim().toLowerCase();
+    if ([...email.normalize('NFC')].length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
+      return {
+        status: 'error' as const,
+        userError: { error: 'USER_NOT_FOUND' as const },
+      };
+    }
+
     const userId = await ctx.runQuery(components.authUsername.public.getUserIdByUsername, {
-      username: trimmedUsername,
+      username: email,
     });
     if (userId === null) {
       return {
@@ -240,7 +249,7 @@ export const signInWithUsernamePassword = authMutation({
 
     const tokens = await ctx.convexAuth.completeSignIn({
       userId,
-      profile: { username: trimmedUsername },
+      profile: { username: email },
       authenticatedBy: components.authPassword,
     });
     return { status: 'complete' as const, tokens };

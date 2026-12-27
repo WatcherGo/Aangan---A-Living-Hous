@@ -13,12 +13,19 @@ interface AuthScreenProps {
 
 type AuthMode = 'signin' | 'signup';
 
+const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+
 function extractUserError(
   userError: { error: string; minimumLength?: number; maximumLength?: number; retryAfterMs?: number; cause?: unknown },
 ): string {
   let errObj = userError;
-  if (errObj.error === 'OTHER_ERROR' && errObj.cause instanceof ConvexError) {
-    const data = errObj.cause.data;
+  if (errObj.error === 'OTHER_ERROR' && errObj.cause && typeof errObj.cause === 'object') {
+    const data =
+      errObj.cause instanceof ConvexError
+        ? errObj.cause.data
+        : 'data' in errObj.cause
+          ? (errObj.cause as { data?: unknown }).data
+          : null;
     if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') {
       errObj = data as typeof userError;
     }
@@ -26,17 +33,16 @@ function extractUserError(
 
   switch (errObj.error) {
     case 'USERNAME_TOO_SHORT':
-      return `Username must be at least ${errObj.minimumLength ?? 2} characters.`;
+      return 'Enter your email address.';
     case 'USERNAME_TOO_LONG':
-      return `Username must be ${errObj.maximumLength ?? 40} characters or less.`;
+      return `Email must be ${errObj.maximumLength ?? 100} characters or less.`;
     case 'USERNAME_HAS_SURROUNDING_WHITESPACE':
-      return 'Username cannot start or end with spaces.';
     case 'USERNAME_HAS_INVALID_CHARACTERS':
-      return 'Use only letters, numbers, dots, underscores, or hyphens in username.';
+      return 'Enter a valid email address.';
     case 'USERNAME_TAKEN':
-      return 'That username is already taken.';
+      return 'An account with that email already exists.';
     case 'USER_NOT_FOUND':
-      return 'No account found with that username.';
+      return 'No account found with that email.';
     case 'PASSWORD_TOO_SHORT':
       return `Password must be at least ${errObj.minimumLength ?? 8} characters.`;
     case 'PASSWORD_TOO_LONG':
@@ -46,7 +52,7 @@ function extractUserError(
     case 'PASSWORD_TOO_COMMON':
       return 'Choose a less common password (min 8 characters).';
     case 'INVALID_CREDENTIALS':
-      return 'Incorrect username or password.';
+      return 'Incorrect email or password.';
     case 'RATE_LIMITED': {
       const secs = Math.max(1, Math.ceil((errObj.retryAfterMs ?? 5000) / 1000));
       return `Too many attempts. Try again in ${secs}s.`;
@@ -61,7 +67,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
   const { signUp, pending: signUpPending } = useSignUpWithUsernamePassword(api.auth);
 
   const [mode, setMode] = useState<AuthMode>('signin');
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -71,13 +77,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
     e.preventDefault();
     setErrorMsg(null);
 
-    const trimmedUsername = username.trim();
-    if (trimmedUsername.length < 2) {
-      setErrorMsg('Username must be at least 2 characters.');
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      setErrorMsg('Enter your email address.');
       return;
     }
-    if (!/^[a-zA-Z0-9._-]+$/.test(trimmedUsername)) {
-      setErrorMsg('Use only letters, numbers, dots, underscores, or hyphens in username.');
+    if ([...normalizedEmail.normalize('NFC')].length > 100) {
+      setErrorMsg('Email must be 100 characters or less.');
+      return;
+    }
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      setErrorMsg('Enter a valid email address.');
       return;
     }
     if ([...password].length < 8) {
@@ -86,14 +96,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
     }
 
     if (mode === 'signup') {
-      const result = await signUp({ username: trimmedUsername, password });
+      const result = await signUp({ username: normalizedEmail, password });
       if (result.status !== 'complete') {
         setErrorMsg(extractUserError(result.userError));
       }
       return;
     }
 
-    const result = await signIn({ username: trimmedUsername, password });
+    const result = await signIn({ username: normalizedEmail, password });
     if (result.status !== 'complete') {
       setErrorMsg(extractUserError(result.userError));
     }
@@ -146,18 +156,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-          <label htmlFor="auth-username" className="flex flex-col gap-1">
-            <span className="font-pixel-display text-[9px] text-[#1d1b18]">USERNAME</span>
+          <label htmlFor="auth-email" className="flex flex-col gap-1">
+            <span className="font-pixel-display text-[9px] text-[#1d1b18]">EMAIL</span>
             <input
-              id="auth-username"
-              name="username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              maxLength={40}
+              id="auth-email"
+              name="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              maxLength={100}
               disabled={pending}
-              placeholder="e.g. aanya_home"
+              placeholder="e.g. you@example.com"
               className="w-full min-h-[42px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356]"
               required
             />
