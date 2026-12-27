@@ -344,6 +344,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
     }
   };
 
+  const effectiveRoomCharacters = useMemo<RoomCharacter[]>(() => {
+    if (!isMemberRoom || !avatarPanelOpen || !avatarDraftPreview || !activeRoomId) {
+      return roomCharacters;
+    }
+    return roomCharacters.map((char) =>
+      char.memberId === activeRoomId ? { ...char, traits: avatarDraftPreview } : char,
+    );
+  }, [isMemberRoom, avatarPanelOpen, avatarDraftPreview, activeRoomId, roomCharacters]);
+
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
       {/* Edge-to-Edge 3D Voxel Diorama Room */}
@@ -360,8 +369,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             isMemberRoom ? (avatarDraftPreview ?? memberAvatarTraits) : null
           }
           avatarFocus={avatarPanelOpen && isMemberRoom}
-          roomCharacters={roomCharacters}
+          roomCharacters={effectiveRoomCharacters}
           claimedMemberId={claimedMemberId}
+          onMoveClaimedCharacter={
+            onMoveMyCharacter
+              ? (x, z) => {
+                  void onMoveMyCharacter(effectiveRoomKey, x, z);
+                }
+              : undefined
+          }
           pets={isMemberRoom ? undefined : livingRoomPets}
           selectedPetId={isMemberRoom ? null : selectedPetId}
           petActionEvent={isMemberRoom ? null : petActionEvent}
@@ -513,7 +529,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               </button>
             ) : null}
           </div>
-        ) : avatarPanelOpen && isMemberRoom && onSaveMemberAvatar && onDeleteMemberAvatar ? (
+        ) : avatarPanelOpen && isMemberRoom && onSaveMemberAvatar ? (
           <AvatarSetupPanel
             memberName={roomOwnerName ?? 'MEMBER'}
             initialTraits={memberAvatarTraits}
@@ -522,10 +538,14 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               await onSaveMemberAvatar(traits);
               setAvatarDraftPreview(null);
             }}
-            onDelete={async () => {
-              await onDeleteMemberAvatar();
-              setAvatarDraftPreview(null);
-            }}
+            onDelete={
+              onDeleteMemberAvatar
+                ? async () => {
+                    await onDeleteMemberAvatar();
+                    setAvatarDraftPreview(null);
+                  }
+                : undefined
+            }
             onClose={() => {
               setAvatarDraftPreview(null);
               setAvatarPanelOpen(false);

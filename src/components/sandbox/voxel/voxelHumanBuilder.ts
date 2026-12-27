@@ -12,7 +12,7 @@ export interface VoxelHumanRefs {
   hitBox: THREE.Mesh;
   applyTraits: (traits: HumanAppearanceTraits) => void;
   triggerWave: () => void;
-  update: (elapsedSec: number, dt: number, reducedMotion: boolean) => void;
+  update: (elapsedSec: number, dt: number, reducedMotion: boolean, isWalking?: boolean) => void;
 }
 
 const HEIGHT_SCALES: Record<HeightStyle, number> = {
@@ -232,12 +232,8 @@ export function buildVoxelHuman(
   hitBox.userData.isHumanAvatar = true;
   rootGroup.add(hitBox);
 
-  // 1. Footwear & Legs (Sneakers vs Traditional Curled-Toe Mojari + Payal Anklets)
-  const sneakerGroup = new THREE.Group();
-  const traditionalShoeGroup = new THREE.Group();
-  scaleGroup.add(sneakerGroup);
-  scaleGroup.add(traditionalShoeGroup);
-
+  // 1. Footwear & Legs (Hip-pivoted for walking animation; Sneakers vs Curled-Toe Mojari + Payal Anklets)
+  const HIP_Y = 0.38;
   const soleGeo = track(new THREE.CylinderGeometry(0.072, 0.076, 0.026, 16));
   const shoeGeo = track(new THREE.CapsuleGeometry(0.066, 0.072, 8, 14));
   const toeCapGeo = track(new THREE.SphereGeometry(0.058, 12, 10));
@@ -245,68 +241,83 @@ export function buildVoxelHuman(
   const legGeo = track(new THREE.CapsuleGeometry(0.066, 0.2, 8, 16));
   const ankleGeo = track(new THREE.CylinderGeometry(0.048, 0.048, 0.055, 14));
   const payalGeo = track(new THREE.TorusGeometry(0.052, 0.009, 8, 16));
+  const legSneakerGroups: THREE.Group[] = [];
+  const legTraditionalGroups: THREE.Group[] = [];
   const legMeshes: THREE.Mesh[] = [];
   const ankleMeshes: THREE.Mesh[] = [];
   const payalMeshes: THREE.Mesh[] = [];
 
-  for (const side of [-1, 1]) {
-    const lx = side * 0.102;
+  const makeLeg = (side: 1 | -1): THREE.Group => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(side * 0.102, HIP_Y, 0);
+    scaleGroup.add(legPivot);
+
+    const legSneakerGroup = new THREE.Group();
+    const legTraditionalGroup = new THREE.Group();
+    legPivot.add(legSneakerGroup);
+    legPivot.add(legTraditionalGroup);
+    legSneakerGroups.push(legSneakerGroup);
+    legTraditionalGroups.push(legTraditionalGroup);
 
     // Sneakers (shirt-pants)
     const sole = new THREE.Mesh(soleGeo, soleMat);
     sole.scale.set(1, 1, 1.32);
-    sole.position.set(lx, 0.013, 0.024);
+    sole.position.set(0, 0.013 - HIP_Y, 0.024);
     sole.castShadow = true;
-    sneakerGroup.add(sole);
+    legSneakerGroup.add(sole);
 
     const shoe = new THREE.Mesh(shoeGeo, shoeMat);
     shoe.rotation.x = Math.PI / 2;
-    shoe.position.set(lx, 0.062, 0.022);
+    shoe.position.set(0, 0.062 - HIP_Y, 0.022);
     shoe.castShadow = true;
-    sneakerGroup.add(shoe);
+    legSneakerGroup.add(shoe);
 
     const cap = new THREE.Mesh(toeCapGeo, soleMat);
     cap.scale.set(1.02, 0.65, 0.85);
-    cap.position.set(lx, 0.052, 0.088);
-    sneakerGroup.add(cap);
+    cap.position.set(0, 0.052 - HIP_Y, 0.088);
+    legSneakerGroup.add(cap);
 
     // Traditional Indian Mojari / Jutti with curled toe
     const mojariSole = new THREE.Mesh(soleGeo, sandalMat);
     mojariSole.scale.set(0.95, 0.85, 1.28);
-    mojariSole.position.set(lx, 0.012, 0.024);
+    mojariSole.position.set(0, 0.012 - HIP_Y, 0.024);
     mojariSole.castShadow = true;
-    traditionalShoeGroup.add(mojariSole);
+    legTraditionalGroup.add(mojariSole);
 
     const mojariUpper = new THREE.Mesh(shoeGeo, zariMat);
     mojariUpper.rotation.x = Math.PI / 2;
     mojariUpper.scale.set(0.94, 0.72, 0.94);
-    mojariUpper.position.set(lx, 0.045, 0.032);
+    mojariUpper.position.set(0, 0.045 - HIP_Y, 0.032);
     mojariUpper.castShadow = true;
-    traditionalShoeGroup.add(mojariUpper);
+    legTraditionalGroup.add(mojariUpper);
 
     const mojariCurl = new THREE.Mesh(mojariTipGeo, goldMat);
     mojariCurl.rotation.x = -0.35;
-    mojariCurl.position.set(lx, 0.066, 0.102);
-    traditionalShoeGroup.add(mojariCurl);
+    mojariCurl.position.set(0, 0.066 - HIP_Y, 0.102);
+    legTraditionalGroup.add(mojariCurl);
 
     const ankle = new THREE.Mesh(ankleGeo, skinMat);
-    ankle.position.set(lx, 0.084, 0);
-    scaleGroup.add(ankle);
+    ankle.position.set(0, 0.084 - HIP_Y, 0);
+    legPivot.add(ankle);
     ankleMeshes.push(ankle);
 
     const payal = new THREE.Mesh(payalGeo, goldMat);
     payal.rotation.x = Math.PI / 2;
-    payal.position.set(lx, 0.072, 0);
-    scaleGroup.add(payal);
+    payal.position.set(0, 0.072 - HIP_Y, 0);
+    legPivot.add(payal);
     payalMeshes.push(payal);
 
     const leg = new THREE.Mesh(legGeo, pantPlainMat);
-    leg.position.set(lx, 0.25, 0);
+    leg.position.set(0, 0.25 - HIP_Y, 0);
     leg.castShadow = true;
     leg.receiveShadow = true;
-    scaleGroup.add(leg);
+    legPivot.add(leg);
     legMeshes.push(leg);
-  }
+
+    return legPivot;
+  };
+  const leftLegPivot = makeLeg(1);
+  const rightLegPivot = makeLeg(-1);
 
   // Trousers waist + Belt & Buckle (shirt-pants)
   const pantsWaistGroup = new THREE.Group();
@@ -1041,6 +1052,7 @@ export function buildVoxelHuman(
   const baseColor = new THREE.Color();
   const darkerColor = new THREE.Color();
   const softLightColor = new THREE.Color();
+  let isSareeOutfit = initialTraits.outfitStyle === 'saree';
 
   const applyTraits = (traits: HumanAppearanceTraits) => {
     skinMat.color.set(traits.skinTone);
@@ -1126,8 +1138,13 @@ export function buildVoxelHuman(
     shirtDetailGroup.visible = isShirtPants;
     pantsWaistGroup.visible = isShirtPants;
 
-    sneakerGroup.visible = isShirtPants;
-    traditionalShoeGroup.visible = !isShirtPants;
+    isSareeOutfit = isSaree;
+    for (const grp of legSneakerGroups) {
+      grp.visible = isShirtPants;
+    }
+    for (const grp of legTraditionalGroups) {
+      grp.visible = !isShirtPants;
+    }
     for (const leg of legMeshes) {
       leg.visible = !isSaree;
     }
@@ -1140,10 +1157,12 @@ export function buildVoxelHuman(
   };
   applyTraits(initialTraits);
 
-  // Idle breathing, periodic blinking & cheerful tap-to-wave animation
+  // Idle breathing, walking leg/arm stride, periodic blinking & cheerful tap-to-wave animation
   let blinkTimer = 2.4;
   let blinkElapsed = -1;
   let waveTimer = 0;
+  let walkBlend = 0;
+  let walkPhase = 0;
   const BLINK_DURATION = 0.16;
   const WAVE_DURATION = 1.45;
 
@@ -1151,11 +1170,20 @@ export function buildVoxelHuman(
     waveTimer = WAVE_DURATION;
   };
 
-  const update = (elapsedSec: number, dt: number, reducedMotion: boolean) => {
+  const update = (
+    elapsedSec: number,
+    dt: number,
+    reducedMotion: boolean,
+    isWalking = false,
+  ) => {
     if (reducedMotion) {
+      walkBlend = 0;
       scaleGroup.position.y = 0;
       bodyGroup.position.y = 0.44;
+      bodyGroup.rotation.set(0, 0, 0);
       bodyGroup.scale.set(1, 1, 1);
+      leftLegPivot.rotation.set(0, 0, 0);
+      rightLegPivot.rotation.set(0, 0, 0);
       leftArmPivot.rotation.set(0, 0, 0.1);
       rightArmPivot.rotation.set(0, 0, -0.1);
       headGroup.rotation.y = 0;
@@ -1164,23 +1192,42 @@ export function buildVoxelHuman(
       return;
     }
 
+    walkBlend = THREE.MathUtils.damp(walkBlend, isWalking ? 1 : 0, isWalking ? 14 : 12, dt);
+    if (isWalking) {
+      walkPhase += dt * 9.5;
+    } else if (walkBlend > 0.02) {
+      walkPhase += dt * 6;
+    } else {
+      walkPhase = 0;
+    }
+
+    const stride = Math.sin(walkPhase);
+    const legSwingAmp = (isSareeOutfit ? 0.24 : 0.62) * walkBlend;
+    const armSwingAmp = 0.52 * walkBlend;
+    const strideBounce = Math.abs(stride) * 0.055 * walkBlend;
+
+    leftLegPivot.rotation.x = -stride * legSwingAmp;
+    rightLegPivot.rotation.x = stride * legSwingAmp;
+
     const breath = Math.sin(elapsedSec * 2.1);
     bodyGroup.position.y = 0.44 + breath * 0.014;
+    bodyGroup.rotation.z = stride * 0.035 * walkBlend;
+    bodyGroup.rotation.x = 0.04 * walkBlend;
     bodyGroup.scale.set(1 + breath * 0.012, 1 + breath * 0.015, 1 + breath * 0.012);
-    leftArmPivot.rotation.set(0, 0, 0.12 + breath * 0.03);
-    headGroup.rotation.y = Math.sin(elapsedSec * 0.65) * 0.09;
+    leftArmPivot.rotation.set(stride * armSwingAmp, 0, 0.12 + breath * 0.03);
+    headGroup.rotation.y = Math.sin(elapsedSec * 0.65) * 0.09 * (1 - walkBlend * 0.65);
 
     if (waveTimer > 0) {
       waveTimer = Math.max(0, waveTimer - dt);
       const prog = 1 - waveTimer / WAVE_DURATION;
       const env = Math.sin(prog * Math.PI);
       const hop = Math.max(0, Math.sin(prog * Math.PI * 2)) * 0.09 * env;
-      scaleGroup.position.y = hop;
+      scaleGroup.position.y = Math.max(hop, strideBounce);
       rightArmPivot.rotation.z = -0.12 - env * 2.45 + Math.sin(elapsedSec * 16) * 0.25 * env;
       rightArmPivot.rotation.x = -0.18 * env;
     } else {
-      scaleGroup.position.y = 0;
-      rightArmPivot.rotation.set(0, 0, -0.12 - breath * 0.03);
+      scaleGroup.position.y = strideBounce;
+      rightArmPivot.rotation.set(-stride * armSwingAmp, 0, -0.12 - breath * 0.03);
     }
 
     if (blinkElapsed >= 0) {

@@ -11,7 +11,7 @@ interface AvatarSetupPanelProps {
   initialTraits?: HumanAppearanceTraits | null;
   onChangePreview: (traits: HumanAppearanceTraits) => void;
   onSave: (traits: HumanAppearanceTraits) => Promise<void> | void;
-  onDelete: () => Promise<void> | void;
+  onDelete?: () => Promise<void> | void;
   onClose: () => void;
 }
 
@@ -55,6 +55,7 @@ export const AvatarSetupPanel: React.FC<AvatarSetupPanelProps> = ({
   };
 
   const handleDelete = async () => {
+    if (!onDelete) return;
     setBusy(true);
     try {
       await onDelete();
@@ -130,14 +131,16 @@ export const AvatarSetupPanel: React.FC<AvatarSetupPanelProps> = ({
         <div className="shrink-0 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] border-t border-[#1d1b18]/20 bg-[#f6f2e8]">
           {!editing && initialTraits ? (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleDelete}
-                className="bg-[#b93524] text-white border-2 border-[#1d1b18] min-h-[38px] px-3 font-pixel-display text-[8px] disabled:opacity-60 cursor-pointer"
-              >
-                DELETE
-              </button>
+              {onDelete ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleDelete}
+                  className="bg-[#b93524] text-white border-2 border-[#1d1b18] min-h-[38px] px-3 font-pixel-display text-[8px] disabled:opacity-60 cursor-pointer"
+                >
+                  DELETE
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={busy}

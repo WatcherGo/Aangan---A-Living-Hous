@@ -28,7 +28,7 @@ import { buildVoxelHuman, VoxelHumanRefs } from './voxel/voxelHumanBuilder';
 import { buildVoxelItemMesh } from './voxel/voxelItemBuilder';
 import { buildModelGroup } from './voxel/voxelModelBuilder';
 import { createVoxelResourceTracker } from './voxel/voxelMaterials';
-import { clampDeltaTime } from './voxel/voxelMath';
+import { clampDeltaTime, shortestAngleDiff } from './voxel/voxelMath';
 import {
   createMultiPetSimulation,
   MultiPetActionType,
@@ -61,6 +61,7 @@ interface SandboxRoomCanvasProps {
   avatarFocus?: boolean;
   roomCharacters?: RoomCharacter[];
   claimedMemberId?: string | null;
+  onMoveClaimedCharacter?: (x: number, z: number) => void;
   pets?: HousePet[];
   selectedPetId?: string | null;
   petActionEvent?: MultiPetActionEvent | null;
@@ -209,6 +210,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   avatarFocus = false,
   roomCharacters = [],
   claimedMemberId = null,
+  onMoveClaimedCharacter,
   pets = DEFAULT_PETS_LIST,
   selectedPetId = null,
   petActionEvent = null,
@@ -299,10 +301,20 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   }, [avatarFocus]);
 
   const roomCharactersRef = useRef<RoomCharacter[]>(roomCharacters);
-  roomCharactersRef.current = roomCharacters;
+  const roomCharactersDirtyRef = useRef<boolean>(true);
+  useEffect(() => {
+    roomCharactersRef.current = roomCharacters;
+    roomCharactersDirtyRef.current = true;
+  }, [roomCharacters]);
 
   const claimedMemberIdRef = useRef<string | null>(claimedMemberId);
-  claimedMemberIdRef.current = claimedMemberId;
+  useEffect(() => {
+    claimedMemberIdRef.current = claimedMemberId;
+    roomCharactersDirtyRef.current = true;
+  }, [claimedMemberId]);
+
+  const onMoveClaimedCharacterRef = useRef(onMoveClaimedCharacter);
+  onMoveClaimedCharacterRef.current = onMoveClaimedCharacter;
 
   const commandQueueRef = useRef<{
     petActions: { petId: string; type: MultiPetActionType }[];
@@ -503,45 +515,140 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       petsDirtyRef.current = false;
     }
 
-    let human: VoxelHumanRefs | null = null;
+    interface HumanActor {
+      memberId: string;
+      active: boolean;
+      isClaimedByMe: boolean;
+      rig: VoxelHumanRefs;
+      pos: THREE.Vector3;
+      targetPos: THREE.Vector3;
+      yaw: number;
+      targetYaw: number;
+      isWalking: boolean;
+      lastSyncedX: number;
+      lastSyncedZ: number;
+    }
 
-    const syncHumanAvatar = (traits: HumanAppearanceTraits | null) => {
-      if (!traits) {
-        if (human) {
-          human.rootGroup.visible = false;
+    const humanActors = new Map<string, HumanActor>();
+    let editorPreviewHuman: VoxelHumanRefs | null = null;
+
+    const syncEditorPreview = () => {
+      const memberPresent = Boolean(humanActors.get(roomKey)?.active);
+      const traits = memberAvatarTraitsRef.current;
+      if (!avatarFocusRef.current || !traits || memberPresent) {
+        if (editorPreviewHuman) {
+          editorPreviewHuman.rootGroup.visible = false;
         }
         return;
       }
-      if (!human) {
-        human = buildVoxelHuman(tracker, traits);
+      if (!editorPreviewHuman) {
+        editorPreviewHuman = buildVoxelHuman(tracker, traits);
         const rugVisibleNow = customizationRef.current.decor.rug !== 'off';
-        human.rootGroup.position.set(
+        editorPreviewHuman.rootGroup.position.set(
           room.rugSpot.x,
           getFloorHeightAt(room.rugSpot.x, room.rugSpot.z, rugVisibleNow),
           room.rugSpot.z,
         );
-        human.rootGroup.rotation.y = Math.atan2(
-          camera.position.x - human.rootGroup.position.x,
-          camera.position.z - human.rootGroup.position.z,
+        editorPreviewHuman.rootGroup.rotation.y = Math.atan2(
+          camera.position.x - editorPreviewHuman.rootGroup.position.x,
+          camera.position.z - editorPreviewHuman.rootGroup.position.z,
         );
-        scene.add(human.rootGroup);
+        scene.add(editorPreviewHuman.rootGroup);
       } else {
-        human.applyTraits(traits);
+        editorPreviewHuman.applyTraits(traits);
       }
-      human.rootGroup.visible = true;
+      editorPreviewHuman.rootGroup.visible = true;
     };
-    syncHumanAvatarRef.current = syncHumanAvatar;
-    syncHumanAvatar(memberAvatarTraitsRef.current);
+
+    const syncRoomCharacters = (chars: RoomCharacter[], rugVisibleNow: boolean) => {
+      const keepIds = new Set(chars.map((char) => char.memberId));
+      for (const actor of humanActors.values()) {
+        if (!keepIds.has(actor.memberId)) {
+          actor.active = false;
+          actor.isWalking = false;
+          actor.rig.rootGroup.visible = false;
+        }
+      }
+
+      for (const char of chars) {
+        const clamped = clampToOpenFloor(char.location.x, char.location.z, isLivingRoom);
+        const floorY = getFloorHeightAt(clamped.x, clamped.z, rugVisibleNow);
+        const isMine =
+          char.isClaimedByMe ||
+          (claimedMemberIdRef.current !== null && char.memberId === claimedMemberIdRef.current);
+        const existing = humanActors.get(char.memberId);
+
+        if (!existing) {
+          const rig = buildVoxelHuman(tracker, char.traits);
+          const initYaw = Math.atan2(camera.position.x - clamped.x, camera.position.z - clamped.z);
+          rig.rootGroup.position.set(clamped.x, floorY, clamped.z);
+          rig.rootGroup.rotation.y = initYaw;
+          scene.add(rig.rootGroup);
+          humanActors.set(char.memberId, {
+            memberId: char.memberId,
+            active: true,
+            isClaimedByMe: isMine,
+            rig,
+            pos: new THREE.Vector3(clamped.x, floorY, clamped.z),
+            targetPos: new THREE.Vector3(clamped.x, floorY, clamped.z),
+            yaw: initYaw,
+            targetYaw: initYaw,
+            isWalking: false,
+            lastSyncedX: clamped.x,
+            lastSyncedZ: clamped.z,
+          });
+          continue;
+        }
+
+        const wasActive = existing.active;
+        existing.active = true;
+        existing.isClaimedByMe = isMine;
+        existing.rig.applyTraits(char.traits);
+        existing.rig.rootGroup.visible = true;
+
+        const syncedMoved =
+          Math.hypot(clamped.x - existing.lastSyncedX, clamped.z - existing.lastSyncedZ) > 0.05;
+        existing.lastSyncedX = clamped.x;
+        existing.lastSyncedZ = clamped.z;
+
+        if (!wasActive) {
+          const snapYaw = Math.atan2(camera.position.x - clamped.x, camera.position.z - clamped.z);
+          existing.pos.set(clamped.x, floorY, clamped.z);
+          existing.targetPos.set(clamped.x, floorY, clamped.z);
+          existing.yaw = snapYaw;
+          existing.targetYaw = snapYaw;
+          existing.isWalking = false;
+          existing.rig.rootGroup.position.copy(existing.pos);
+          existing.rig.rootGroup.rotation.y = snapYaw;
+        } else if (syncedMoved) {
+          existing.targetPos.set(clamped.x, floorY, clamped.z);
+          const distToTarget = Math.hypot(clamped.x - existing.pos.x, clamped.z - existing.pos.z);
+          existing.isWalking = distToTarget > 0.06;
+        }
+      }
+
+      syncEditorPreview();
+    };
+
+    syncHumanAvatarRef.current = () => {
+      syncEditorPreview();
+    };
+
+    syncRoomCharacters(roomCharactersRef.current, startRugVisible);
+    roomCharactersDirtyRef.current = false;
 
     const setAvatarFocusGoals = () => {
+      const focusedActor = humanActors.get(roomKey);
+      const focusX = focusedActor && focusedActor.active ? focusedActor.pos.x : room.rugSpot.x;
+      const focusZ = focusedActor && focusedActor.active ? focusedActor.pos.z : room.rugSpot.z;
       const floorY = getFloorHeightAt(
-        room.rugSpot.x,
-        room.rugSpot.z,
+        focusX,
+        focusZ,
         customizationRef.current.decor.rug !== 'off',
       );
       const halfFovRad = THREE.MathUtils.degToRad(camera.fov * 0.5);
       const focusDist = THREE.MathUtils.clamp(2.02 / Math.tan(halfFovRad), 4.6, 6.75);
-      camGoalTarget.set(room.rugSpot.x, floorY + 0.24, room.rugSpot.z);
+      camGoalTarget.set(focusX, floorY + 0.24, focusZ);
       camGoalPos.copy(camGoalTarget).addScaledVector(AVATAR_FOCUS_DIR, focusDist);
     };
 
@@ -560,6 +667,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const syncAvatarFocus = (focused: boolean) => {
+      syncEditorPreview();
       if (focused) {
         if (!hasSavedPreFocus) {
           savedCamPos.copy(camera.position);
@@ -726,7 +834,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       if (!placementActiveRef.current) {
         type ForegroundHit =
           | { kind: 'pet'; distance: number; petId: string }
-          | { kind: 'human'; distance: number }
+          | { kind: 'human'; distance: number; rig: VoxelHumanRefs }
           | { kind: 'item'; distance: number; itemId: string };
 
         let bestForeground: ForegroundHit | null = null;
@@ -752,16 +860,32 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           }
         }
 
-        if (human && human.rootGroup.visible) {
-          const avatarHits = raycaster.intersectObject(human.hitBox, false);
+        const visibleHumans: VoxelHumanRefs[] = [];
+        for (const actor of humanActors.values()) {
+          if (actor.active && actor.rig.rootGroup.visible) {
+            visibleHumans.push(actor.rig);
+          }
+        }
+        if (editorPreviewHuman && editorPreviewHuman.rootGroup.visible) {
+          visibleHumans.push(editorPreviewHuman);
+        }
+        if (visibleHumans.length > 0) {
+          const avatarHits = raycaster.intersectObjects(
+            visibleHumans.map((rig) => rig.hitBox),
+            false,
+          );
           if (
             avatarHits.length > 0 &&
             (!bestForeground || avatarHits[0].distance < bestForeground.distance)
           ) {
-            bestForeground = {
-              kind: 'human',
-              distance: avatarHits[0].distance,
-            };
+            const matchedRig = visibleHumans.find((rig) => rig.hitBox === avatarHits[0].object);
+            if (matchedRig) {
+              bestForeground = {
+                kind: 'human',
+                distance: avatarHits[0].distance,
+                rig: matchedRig,
+              };
+            }
           }
         }
 
@@ -797,7 +921,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
             return;
           }
           if (bestForeground.kind === 'human') {
-            human?.triggerWave();
+            bestForeground.rig.triggerWave();
             emitStatus('WAVING');
             return;
           }
@@ -853,21 +977,41 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         return;
       }
 
-      // 4. Floor / Rug -> Place item when in placement mode, otherwise ripple + deselect + walk pets
+      // 4. Floor / Rug -> Place item when placing, otherwise walk ONLY my claimed character (never move pets)
       lastRoomTapAt = nowTap;
       const rugOn = customizationRef.current.decor.rug !== 'off';
       const pt = clampToOpenFloor(closestHit.point.x, closestHit.point.z, isLivingRoom);
-      effects.spawnRipple(pt.x, pt.z);
       if (placementActiveRef.current && closestHit.object === room.floorCollider) {
+        effects.spawnRipple(pt.x, pt.z);
         const y = getFloorHeightAt(pt.x, pt.z, rugOn);
         onPlaceOnFloorRef.current?.(pt.x, y, pt.z);
         emitStatus('ITEM PLACED');
         return;
       }
       onSelectPetRef.current?.(null);
-      if (!multiPetSim) return;
-      onHabitEventRef.current?.('floor_tap', currentPeriod, weatherMode, lampOn);
-      multiPetSim.onFloorTap(pt, rugOn);
+      if (avatarFocusRef.current) {
+        return;
+      }
+      let myActor: HumanActor | null = null;
+      for (const actor of humanActors.values()) {
+        if (
+          actor.active &&
+          (actor.isClaimedByMe ||
+            (claimedMemberIdRef.current !== null &&
+              actor.memberId === claimedMemberIdRef.current))
+        ) {
+          myActor = actor;
+          break;
+        }
+      }
+      if (!myActor) return;
+      effects.spawnRipple(pt.x, pt.z);
+      const destY = getFloorHeightAt(pt.x, pt.z, rugOn);
+      myActor.targetPos.set(pt.x, destY, pt.z);
+      myActor.isWalking = Math.hypot(pt.x - myActor.pos.x, pt.z - myActor.pos.z) > 0.06;
+      myActor.lastSyncedX = pt.x;
+      myActor.lastSyncedZ = pt.z;
+      onMoveClaimedCharacterRef.current?.(pt.x, pt.z);
     };
 
     const handleDblClick = () => {
@@ -947,6 +1091,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       if (multiPetSim && petsDirtyRef.current) {
         petsDirtyRef.current = false;
         multiPetSim.syncPets(petsRef.current, rugVisible);
+      }
+
+      // Sync characters currently located in this room without rebuilding the canvas
+      if (roomCharactersDirtyRef.current) {
+        roomCharactersDirtyRef.current = false;
+        syncRoomCharacters(roomCharactersRef.current, rugVisible);
       }
 
       // 1. Lighting, Sky World, Rain, and Interactive Lamp
@@ -1056,14 +1206,87 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
       room.updateDetails?.(elapsed, false, reducedMotion);
 
-      if (human && human.rootGroup.visible) {
+      // Update all human characters located in this room + idle separation
+      const activeHumans: HumanActor[] = [];
+      for (const actor of humanActors.values()) {
+        if (!actor.active) continue;
+        activeHumans.push(actor);
+        if (actor.isWalking) {
+          const clampedDest = clampToOpenFloor(actor.targetPos.x, actor.targetPos.z, isLivingRoom);
+          const dx = clampedDest.x - actor.pos.x;
+          const dz = clampedDest.z - actor.pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= 0.06) {
+            actor.pos.x = clampedDest.x;
+            actor.pos.z = clampedDest.z;
+            actor.isWalking = false;
+          } else {
+            actor.targetYaw = Math.atan2(dx, dz);
+            const step = Math.min(dist, 1.65 * dt);
+            const nextPt = clampToOpenFloor(
+              actor.pos.x + (dx / dist) * step,
+              actor.pos.z + (dz / dist) * step,
+              isLivingRoom,
+            );
+            actor.pos.x = nextPt.x;
+            actor.pos.z = nextPt.z;
+          }
+        }
+        if (!actor.isWalking) {
+          actor.targetYaw = Math.atan2(
+            camera.position.x - actor.pos.x,
+            camera.position.z - actor.pos.z,
+          );
+        }
+      }
+
+      for (let i = 0; i < activeHumans.length; i++) {
+        const a = activeHumans[i];
+        if (a.isWalking) continue;
+        for (let j = i + 1; j < activeHumans.length; j++) {
+          const b = activeHumans[j];
+          if (b.isWalking) continue;
+          const dx = b.pos.x - a.pos.x;
+          const dz = b.pos.z - a.pos.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = 0.68;
+          if (dist >= minDist) continue;
+          const overlap = (minDist - dist) * 0.5;
+          let nx = 0;
+          let nz = 0;
+          if (dist > 0.001) {
+            nx = dx / dist;
+            nz = dz / dist;
+          } else {
+            const angle = (i + j + 1) * 1.9;
+            nx = Math.cos(angle);
+            nz = Math.sin(angle);
+          }
+          const nextA = clampToOpenFloor(a.pos.x - nx * overlap, a.pos.z - nz * overlap, isLivingRoom);
+          const nextB = clampToOpenFloor(b.pos.x + nx * overlap, b.pos.z + nz * overlap, isLivingRoom);
+          a.pos.x = nextA.x;
+          a.pos.z = nextA.z;
+          b.pos.x = nextB.x;
+          b.pos.z = nextB.z;
+        }
+      }
+
+      for (const actor of activeHumans) {
+        actor.pos.y = getFloorHeightAt(actor.pos.x, actor.pos.z, rugVisible);
+        actor.yaw += shortestAngleDiff(actor.yaw, actor.targetYaw) * Math.min(1, dt * 10);
+        actor.rig.rootGroup.position.copy(actor.pos);
+        actor.rig.rootGroup.rotation.y = actor.yaw;
+        actor.rig.update(elapsed, dt, reducedMotion, actor.isWalking);
+      }
+
+      if (editorPreviewHuman && editorPreviewHuman.rootGroup.visible) {
         const y = getFloorHeightAt(room.rugSpot.x, room.rugSpot.z, rugVisible);
-        human.rootGroup.position.y = y;
-        human.rootGroup.rotation.y = Math.atan2(
-          camera.position.x - human.rootGroup.position.x,
-          camera.position.z - human.rootGroup.position.z,
+        editorPreviewHuman.rootGroup.position.set(room.rugSpot.x, y, room.rugSpot.z);
+        editorPreviewHuman.rootGroup.rotation.y = Math.atan2(
+          camera.position.x - editorPreviewHuman.rootGroup.position.x,
+          camera.position.z - editorPreviewHuman.rootGroup.position.z,
         );
-        human.update(elapsed, dt, reducedMotion);
+        editorPreviewHuman.update(elapsed, dt, reducedMotion, false);
       }
 
       // 2. Commands & Multi-Pet Simulation
@@ -1154,7 +1377,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       syncPlacedItemsRef.current = null;
       syncHumanAvatarRef.current = null;
       syncAvatarFocusRef.current = null;
-      human = null;
+      humanActors.clear();
+      editorPreviewHuman = null;
       for (const built of builtItemsMap.values()) {
         placedItemsGroup.remove(built.object);
         built.dispose();

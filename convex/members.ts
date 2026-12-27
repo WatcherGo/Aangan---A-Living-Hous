@@ -232,6 +232,7 @@ export const getHouseState = query({
     ),
     claimedMemberId: v.union(v.null(), v.string()),
     claimedMemberIds: v.array(v.string()),
+    myRole: v.union(v.literal('owner'), v.literal('member')),
     locations: v.array(memberLocationValidator),
   }),
   handler: async (ctx) => {
@@ -297,6 +298,7 @@ export const getHouseState = query({
         })),
       claimedMemberId: myClaimedMemberId,
       claimedMemberIds,
+      myRole: membership.role,
       locations: memberDocs.map((doc) => {
         const saved = locationByMemberId.get(doc.memberId);
         const roomValid =
@@ -338,7 +340,10 @@ export const completeHouseOnboarding = mutation({
     seeded: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, membership } = await requireHouseMember(ctx);
+    if (membership.role !== 'owner') {
+      throw new ConvexError('Only the house owner can set up initial family members.');
+    }
 
     const existing = await ctx.db
       .query('familyMembers')
@@ -393,6 +398,23 @@ export const claimMember = mutation({
     const { houseId, membership } = await requireHouseMember(ctx);
     const memberId = sanitizeMemberId(args.memberId);
 
+    if (
+      membership.role !== 'owner' &&
+      membership.claimedMemberId &&
+      membership.claimedMemberId !== memberId
+    ) {
+      const currentClaimedId = membership.claimedMemberId;
+      const currentClaimedMember = await ctx.db
+        .query('familyMembers')
+        .withIndex('by_houseId_memberId', (q) =>
+          q.eq('houseId', houseId).eq('memberId', currentClaimedId),
+        )
+        .first();
+      if (currentClaimedMember) {
+        throw new ConvexError('You have already claimed a character in this house.');
+      }
+    }
+
     const targetMember = await ctx.db
       .query('familyMembers')
       .withIndex('by_houseId_memberId', (q) =>
@@ -433,6 +455,7 @@ export const upsertMember = mutation({
   returns: memberInputValidator,
   handler: async (ctx, args) => {
     const { houseId, membership } = await requireHouseMember(ctx);
+    const isOwner = membership.role === 'owner';
     const clean = sanitizeMemberInput(args.member);
     const now = Date.now();
 
@@ -444,6 +467,10 @@ export const upsertMember = mutation({
       .first();
 
     if (existing) {
+      if (!isOwner && membership.claimedMemberId !== clean.memberId) {
+        throw new ConvexError('You can only edit your own character.');
+      }
+
       await ctx.db.patch(existing._id, {
         name: clean.name,
         relation: clean.relation,
@@ -455,6 +482,24 @@ export const upsertMember = mutation({
         updatedAt: now,
       });
     } else {
+      if (!isOwner) {
+        if (!args.claimAfterSave) {
+          throw new ConvexError('Only the house owner can add other family members.');
+        }
+        if (membership.claimedMemberId) {
+          const currentClaimedId = membership.claimedMemberId;
+          const alreadyClaimedMember = await ctx.db
+            .query('familyMembers')
+            .withIndex('by_houseId_memberId', (q) =>
+              q.eq('houseId', houseId).eq('memberId', currentClaimedId),
+            )
+            .first();
+          if (alreadyClaimedMember) {
+            throw new ConvexError('You can only add or claim one character.');
+          }
+        }
+      }
+
       await ctx.db.insert('familyMembers', {
         houseId,
         ...clean,
@@ -515,7 +560,10 @@ export const deleteMember = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, membership } = await requireHouseMember(ctx);
+    if (membership.role !== 'owner') {
+      throw new ConvexError('Only the house owner can delete family members.');
+    }
     const memberId = sanitizeMemberId(args.memberId);
 
     const existing = await ctx.db
@@ -664,8 +712,11 @@ export const saveAvatar = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, membership } = await requireHouseMember(ctx);
     const memberId = sanitizeMemberId(args.memberId);
+    if (membership.role !== 'owner' && membership.claimedMemberId !== memberId) {
+      throw new ConvexError('You can only edit your own avatar.');
+    }
 
     const member = await ctx.db
       .query('familyMembers')
@@ -710,7 +761,10 @@ export const deleteAvatar = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const { houseId } = await requireHouseMember(ctx);
+    const { houseId, membership } = await requireHouseMember(ctx);
+    if (membership.role !== 'owner') {
+      throw new ConvexError('Only the house owner can delete avatars.');
+    }
     const memberId = sanitizeMemberId(args.memberId);
 
     const existingAvatar = await ctx.db

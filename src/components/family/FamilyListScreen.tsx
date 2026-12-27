@@ -24,6 +24,8 @@ const CAT_COAT_BADGE_COLORS: Record<CoatStyle, { bg: string; text: string; label
 
 interface FamilyListScreenProps {
   members: FamilyMember[];
+  isOwner?: boolean;
+  claimedMemberId?: string | null;
   onSelectMember: (member: FamilyMember) => void;
   onSaveMember: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
   onDeleteMember: (memberId: string) => Promise<void> | void;
@@ -35,6 +37,8 @@ interface FamilyListScreenProps {
 
 export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
   members,
+  isOwner = true,
+  claimedMemberId = null,
   onSelectMember,
   onSaveMember,
   onDeleteMember,
@@ -79,27 +83,33 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
             <h2 className="font-pixel-display text-[11px] sm:text-xs text-[#1d1b18]">
               FAMILY MEMBERS
             </h2>
-            <button
-              type="button"
-              onClick={openAdd}
-              className="pixel-btn-primary min-h-[36px] px-3 font-pixel-display text-[9px] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
-            >
-              + ADD MEMBER
-            </button>
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={openAdd}
+                className="pixel-btn-primary min-h-[36px] px-3 font-pixel-display text-[9px] whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+              >
+                + ADD MEMBER
+              </button>
+            ) : null}
           </div>
 
           {members.length === 0 ? (
             <div className="bg-[#f6f2e8] pixel-box p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <p className="font-pixel-body text-xl leading-snug text-[#575045]">
-                No family members yet. Add someone to create their room and 3D avatar.
+                {isOwner
+                  ? 'No family members yet. Add someone to create their room and 3D avatar.'
+                  : 'No family members yet.'}
               </p>
-              <button
-                type="button"
-                onClick={openAdd}
-                className="pixel-btn-primary min-h-[40px] px-4 font-pixel-display text-[9px] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                + ADD MEMBER
-              </button>
+              {isOwner ? (
+                <button
+                  type="button"
+                  onClick={openAdd}
+                  className="pixel-btn-primary min-h-[40px] px-4 font-pixel-display text-[9px] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  + ADD MEMBER
+                </button>
+              ) : null}
             </div>
           ) : (
             <ul className="flex flex-col gap-2.5">
@@ -131,14 +141,16 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
 
                     <PixelChevronRightIcon className="w-4 h-4 text-[#1d1b18] shrink-0" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => openEdit(member)}
-                    aria-label={`Edit ${member.name}`}
-                    className="pixel-btn-surface min-h-[64px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
-                  >
-                    EDIT
-                  </button>
+                  {isOwner || member.id === claimedMemberId ? (
+                    <button
+                      type="button"
+                      onClick={() => openEdit(member)}
+                      aria-label={`Edit ${member.name}`}
+                      className="pixel-btn-surface min-h-[64px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
+                    >
+                      EDIT
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -240,7 +252,7 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
         <FamilyMemberModal
           initialMember={editingMember}
           onSave={onSaveMember}
-          onDelete={onDeleteMember}
+          onDelete={isOwner ? onDeleteMember : undefined}
           onClose={() => setModalOpen(false)}
         />
       ) : null}

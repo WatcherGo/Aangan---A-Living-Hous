@@ -83,6 +83,7 @@ interface MemberSyncAdapter {
   members: FamilyMember[];
   avatars: Record<string, HumanAppearanceTraits>;
   claimedMemberId: string | null;
+  myRole: 'owner' | 'member';
   locations: MemberLocation[];
   saveMember: (member: FamilyMember, isNew: boolean) => Promise<FamilyMember>;
   deleteMember: (memberId: string) => Promise<void>;
@@ -145,6 +146,7 @@ function HouseWorkspace({
   const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
   const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
+  const isHouseOwner = syncedMemberAdapter ? syncedMemberAdapter.myRole === 'owner' : true;
 
   const activeClaimedMemberId = syncedMemberAdapter
     ? syncedMemberAdapter.claimedMemberId
@@ -618,12 +620,13 @@ function HouseWorkspace({
               activeRoomMember ? humanAvatars[activeRoomMember.id] ?? null : null
             }
             onSaveMemberAvatar={
-              activeRoomMember
+              activeRoomMember &&
+              (isHouseOwner || activeRoomMember.id === activeClaimedMemberId)
                 ? (traits) => handleSaveMemberAvatar(activeRoomMember.id, traits)
                 : undefined
             }
             onDeleteMemberAvatar={
-              activeRoomMember
+              activeRoomMember && isHouseOwner
                 ? () => handleDeleteMemberAvatar(activeRoomMember.id)
                 : undefined
             }
@@ -653,6 +656,8 @@ function HouseWorkspace({
               ) : activeNavTab === 'family' ? (
                 <FamilyListScreen
                   members={familyMembers}
+                  isOwner={isHouseOwner}
+                  claimedMemberId={activeClaimedMemberId}
                   onSelectMember={(member) => {
                     setSelectedMember(member);
                     setActiveRoomId(member.kind === 'pet' ? LIVING_ROOM_ID : member.id);
@@ -773,6 +778,7 @@ function AccountWorkspace({
       members,
       avatars: avatarsRecord,
       claimedMemberId: houseState?.claimedMemberId ?? null,
+      myRole: houseState?.myRole ?? 'member',
       locations: houseState?.locations ?? [],
       saveMember: async (member, isNew) => {
         const saved = await upsertMember({
@@ -801,6 +807,7 @@ function AccountWorkspace({
       members,
       avatarsRecord,
       houseState?.claimedMemberId,
+      houseState?.myRole,
       houseState?.locations,
       upsertMember,
       deleteMember,
@@ -902,7 +909,7 @@ function AccountWorkspace({
     return <PixelStatusScreen label="LOADING HOUSE STATE..." />;
   }
 
-  if (members.length === 0) {
+  if (members.length === 0 && houseInfo.role === 'owner') {
     return (
       <OnboardingScreen
         onComplete={async (entries) => {
