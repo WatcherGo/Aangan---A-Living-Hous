@@ -231,6 +231,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
+  const roomColorKey = roomColorOverrides
+    ? [
+        roomColorOverrides.wall,
+        roomColorOverrides.wallCap,
+        roomColorOverrides.rugBorder,
+        roomColorOverrides.rugCenter,
+        roomColorOverrides.rugSolid,
+        roomColorOverrides.rugCheckerAlt,
+      ].join('|')
+    : '';
+  const roomColorOverridesRef = useRef<RoomColorOverrides | undefined>(roomColorOverrides);
+  roomColorOverridesRef.current = roomColorOverrides;
+
   const habitHistoryRef = useRef<PetHabitHistory | null>(habitHistory);
   habitHistoryRef.current = habitHistory;
 
@@ -345,7 +358,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    const isLivingRoom = !roomColorOverrides;
+    const overrides = roomColorOverridesRef.current;
+    const isLivingRoom = !overrides;
     const isSoftwareGl = detectSoftwareGl();
     const reducedMotion =
       typeof window !== 'undefined' &&
@@ -492,7 +506,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
     // Build Room, Effects, Optional Multi-Pet Simulation, and Optional Member Avatar
     const tracker = createVoxelResourceTracker();
-    const room = buildVoxelRoom(tracker, roomColorOverrides);
+    const room = buildVoxelRoom(tracker, overrides);
     room.applyDecorAndHouse(initialCustom.decor, initialCustom.house);
     scene.add(room.roomGroup);
 
@@ -607,7 +621,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         existing.rig.rootGroup.visible = true;
 
         const syncedMoved =
-          Math.hypot(clamped.x - existing.lastSyncedX, clamped.z - existing.lastSyncedZ) > 0.05;
+          Math.hypot(clamped.x - existing.lastSyncedX, clamped.z - existing.lastSyncedZ) > 0.01;
         existing.lastSyncedX = clamped.x;
         existing.lastSyncedZ = clamped.z;
 
@@ -1009,8 +1023,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       const destY = getFloorHeightAt(pt.x, pt.z, rugOn);
       myActor.targetPos.set(pt.x, destY, pt.z);
       myActor.isWalking = Math.hypot(pt.x - myActor.pos.x, pt.z - myActor.pos.z) > 0.06;
-      myActor.lastSyncedX = pt.x;
-      myActor.lastSyncedZ = pt.z;
       onMoveClaimedCharacterRef.current?.(pt.x, pt.z);
     };
 
@@ -1395,7 +1407,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [roomKey, showPet, roomColorOverrides]);
+  }, [roomKey, showPet, roomColorKey]);
 
   return (
     <div ref={mountRef} className="w-full h-full relative overflow-hidden bg-[#1b2133]">

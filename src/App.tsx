@@ -15,8 +15,10 @@ import {
   CreatedOnboardingMember,
   OnboardingScreen,
 } from './components/onboarding/OnboardingScreen';
+import { AskAanganModal } from './components/ask/AskAanganModal';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
+import { translateAndSpeakMessage } from './services/sarvamService';
 import { getSavedPets } from './services/storage';
 import {
   deletePlacedItem,
@@ -53,6 +55,7 @@ import {
   StoredLocationsMap,
 } from './services/memberLocationsStorage';
 import {
+  getScopedName,
   getStoredDemoModeFlag,
   setActiveStorageScope,
   setStoredDemoModeFlag,
@@ -67,7 +70,7 @@ import {
   SAMPLE_FAMILY_MEMBERS,
   SarvamLanguageCode,
 } from './types/family';
-import { ChatMessage } from './types/chat';
+import { ChatMessage, ChatThreadId, FAMILY_GROUP_ID } from './types/chat';
 import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
 import { HousePet, SavedPet } from './types/pet';
@@ -142,6 +145,8 @@ function HouseWorkspace({
   const [localHumanAvatars, setLocalHumanAvatars] = useState<Record<string, HumanAppearanceTraits>>({});
   const [pendingPlacement, setPendingPlacement] = useState<PendingItemPlacement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [askAanganOpen, setAskAanganOpen] = useState(false);
+  const [demoChatVersion, setDemoChatVersion] = useState(0);
 
   const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
@@ -460,6 +465,62 @@ function HouseWorkspace({
     );
   };
 
+  const handleSendAskAanganMessage = async (input: {
+    threadId: ChatThreadId;
+    recipientLabel: string;
+    text: string;
+    targetLanguageCode: SarvamLanguageCode;
+    speaker: 'priya' | 'shubh';
+  }) => {
+    const trimmed = input.text.trim();
+    if (!trimmed) {
+      throw new Error('Please enter a message to send.');
+    }
+
+    const result = await translateAndSpeakMessage({
+      text: trimmed,
+      targetLanguageCode: input.targetLanguageCode,
+      speaker: input.speaker,
+    });
+
+    if (syncedChatAdapter) {
+      await syncedChatAdapter.sendTranslatedMessage({
+        threadId: input.threadId,
+        recipientLabel: input.recipientLabel,
+        originalText: trimmed,
+        translatedText: result.translatedText,
+        targetLanguageCode: result.targetLanguageCode,
+        speaker: input.speaker,
+        audioBase64: result.audioBase64,
+      });
+      return;
+    }
+
+    const nextMessage: ChatMessage = {
+      id: result.requestId || `${Date.now()}`,
+      threadId: input.threadId,
+      recipientLabel: input.recipientLabel,
+      originalText: trimmed,
+      translatedText: result.translatedText,
+      targetLanguageCode: result.targetLanguageCode,
+      audioBase64: result.audioBase64,
+      createdAtIso: new Date().toISOString(),
+    };
+
+    try {
+      const storageKey = getScopedName('aangan_chat_messages_v2');
+      const raw = window.localStorage.getItem(storageKey);
+      const existing = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+      const nextList = Array.isArray(existing)
+        ? [...existing, nextMessage].slice(-50)
+        : [nextMessage];
+      window.localStorage.setItem(storageKey, JSON.stringify(nextList));
+    } catch {
+      // Ignore storage quota issues in demo mode
+    }
+    setDemoChatVersion((prev) => prev + 1);
+  };
+
   const handleCompleteOnboarding = async (entries: CreatedOnboardingMember[]) => {
     const nextMembers = entries.map((entry) => entry.member);
     let savedMembers = nextMembers;
@@ -596,6 +657,7 @@ function HouseWorkspace({
             activeRoomId={effectiveRoomId}
             onSelectRoom={handleSelectRoom}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenAskAangan={() => setAskAanganOpen(true)}
             onOpenMemberChat={
               activeRoomMember
                 ? () => {
@@ -639,11 +701,13 @@ function HouseWorkspace({
           <>
             <PixelHeader
               title={NAV_TITLES[activeNavTab]}
+              onOpenAskAangan={() => setAskAanganOpen(true)}
               onOpenSettings={() => setSettingsOpen(true)}
             />
             <main className="flex-1 min-h-0 flex flex-col">
               {activeNavTab === 'chat' ? (
                 <ChatScreen
+                  key={`chat-${demoChatVersion}`}
                   members={familyMembers}
                   initialMemberId={chatMemberId}
                   chatSync={syncedChatAdapter}
@@ -693,6 +757,19 @@ function HouseWorkspace({
         onSignOut={onSignOut}
         onExitDemo={onExitDemo}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <AskAanganModal
+        isOpen={askAanganOpen}
+        members={familyMembers}
+        petNames={housePets.map((pet) => pet.name)}
+        onClose={() => setAskAanganOpen(false)}
+        onSendMessage={handleSendAskAanganMessage}
+        onOpenChatTab={(threadId) => {
+          setSelectedMember(null);
+          setChatMemberId(threadId === FAMILY_GROUP_ID ? null : threadId);
+          setActiveNavTab('chat');
+        }}
       />
     </div>
   );

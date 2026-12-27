@@ -4,24 +4,41 @@ import { transcribeAudioClip, TranscribeAudioResult } from '../services/sarvamSe
 interface UseVoiceRecorderOptions {
   onTranscribed: (result: TranscribeAudioResult) => void;
   onError: (message: string) => void;
+  uploadAudio?: (audioBlob: Blob) => Promise<TranscribeAudioResult>;
+  maxDurationMs?: number;
 }
 
 /**
- * Reuses the Chat MediaRecorder + Sarvam Saaras transcription pattern
+ * Reuses the Chat MediaRecorder + Sarvam speech transcription pattern
  * for recording short voice clips cleanly with microphone cleanup on unmount.
  */
-export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOptions) {
+export function useVoiceRecorder({
+  onTranscribed,
+  onError,
+  uploadAudio,
+  maxDurationMs,
+}: UseVoiceRecorderOptions) {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const maxTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const onTranscribedRef = useRef(onTranscribed);
   const onErrorRef = useRef(onError);
+  const uploadAudioRef = useRef(uploadAudio);
   onTranscribedRef.current = onTranscribed;
   onErrorRef.current = onError;
+  uploadAudioRef.current = uploadAudio;
+
+  const clearMaxTimer = useCallback(() => {
+    if (maxTimerRef.current !== null) {
+      window.clearTimeout(maxTimerRef.current);
+      maxTimerRef.current = null;
+    }
+  }, []);
 
   const stopTracks = useCallback(() => {
     if (streamRef.current) {
@@ -36,6 +53,7 @@ export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOpt
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearMaxTimer();
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         try {
           recorderRef.current.stop();
@@ -45,13 +63,16 @@ export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOpt
       }
       stopTracks();
     };
-  }, [stopTracks]);
+  }, [clearMaxTimer, stopTracks]);
 
   const toggleRecording = useCallback(async () => {
     if (transcribing) return;
 
     if (recording && recorderRef.current) {
-      recorderRef.current.stop();
+      clearMaxTimer();
+      if (recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
       setRecording(false);
       return;
     }
@@ -80,6 +101,7 @@ export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOpt
       };
 
       recorder.onstop = async () => {
+        clearMaxTimer();
         stopTracks();
         const audioBlob = new Blob(chunksRef.current, {
           type: recorder.mimeType || 'audio/webm',
@@ -90,14 +112,15 @@ export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOpt
 
         setTranscribing(true);
         try {
-          const result = await transcribeAudioClip(audioBlob);
+          const uploadFn = uploadAudioRef.current ?? transcribeAudioClip;
+          const result = await uploadFn(audioBlob);
           if (mountedRef.current) {
             onTranscribedRef.current(result);
           }
         } catch (err) {
           if (mountedRef.current) {
             onErrorRef.current(
-              err instanceof Error ? err.message : 'Sarvam Saaras transcription failed.',
+              err instanceof Error ? err.message : 'Sarvam speech transcription failed.',
             );
           }
         } finally {
@@ -109,6 +132,17 @@ export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOpt
 
       recorder.start();
       setRecording(true);
+      if (maxDurationMs && maxDurationMs > 0) {
+        clearMaxTimer();
+        maxTimerRef.current = window.setTimeout(() => {
+          if (recorder.state !== 'inactive') {
+            recorder.stop();
+          }
+          if (mountedRef.current) {
+            setRecording(false);
+          }
+        }, maxDurationMs);
+      }
     } catch (err) {
       const errorName = err instanceof DOMException ? err.name : '';
       if (errorName === 'NotFoundError' || errorName === 'DevicesNotFoundError') {
@@ -123,7 +157,7 @@ export function useVoiceRecorder({ onTranscribed, onError }: UseVoiceRecorderOpt
         );
       }
     }
-  }, [recording, stopTracks, transcribing]);
+  }, [clearMaxTimer, maxDurationMs, recording, stopTracks, transcribing]);
 
   return { recording, transcribing, toggleRecording };
 }

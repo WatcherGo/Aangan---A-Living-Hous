@@ -282,5 +282,390 @@ export function createSarvamRouter() {
     },
   );
 
+  router.post(
+    '/dictate',
+    (req, res, next) => {
+      upload.single('audio')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({
+            error: err.message || 'Invalid audio recording upload.',
+          });
+          return;
+        }
+        next();
+      });
+    },
+    async (req: Request, res: Response) => {
+      const audioFile = req.file;
+      try {
+        const apiKey = getSarvamApiKey();
+        if (!audioFile || audioFile.buffer.length === 0) {
+          res.status(400).json({ error: 'Please record a short audio clip first.' });
+          return;
+        }
+
+        const mime = (audioFile.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
+        if (!mime.startsWith('audio/') && mime !== 'video/webm') {
+          res.status(400).json({ error: 'Unsupported audio format.' });
+          return;
+        }
+
+        const extension = mime.includes('wav')
+          ? 'wav'
+          : mime.includes('mpeg') || mime.includes('mp3')
+            ? 'mp3'
+            : mime.includes('mp4') || mime.includes('m4a')
+              ? 'm4a'
+              : mime.includes('ogg')
+                ? 'ogg'
+                : 'webm';
+
+        const names: string[] = [];
+        if (typeof req.body?.vocabulary === 'string' && req.body.vocabulary.trim()) {
+          try {
+            const parsed = JSON.parse(req.body.vocabulary) as unknown;
+            if (Array.isArray(parsed)) {
+              const seen = new Set<string>();
+              for (const item of parsed) {
+                if (typeof item !== 'string') continue;
+                const word = item.trim().slice(0, 40);
+                if (!word) continue;
+                const key = word.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                names.push(word);
+                if (names.length >= 50) break;
+              }
+            }
+          } catch {
+            // Ignore malformed optional vocabulary
+          }
+        }
+
+        const requestedLang =
+          typeof req.body?.languageCode === 'string' ? req.body.languageCode.trim() : '';
+        const languageCode = ALLOWED_LANGUAGE_CODES.has(requestedLang) ? requestedLang : 'auto';
+
+        const formData = new FormData();
+        const blob = new Blob([new Uint8Array(audioFile.buffer)], { type: mime });
+        formData.append('file', blob, `voice-note.${extension}`);
+        formData.append('model', 'dictate-v1');
+        formData.append('language_code', languageCode);
+        if (names.length > 0) {
+          formData.append('vocabulary', JSON.stringify(names.map((word) => ({ word }))));
+        }
+
+        const dictateRes = await fetch(`${SARVAM_BASE_URL}/v2/dictate`, {
+          method: 'POST',
+          headers: {
+            'api-subscription-key': apiKey,
+          },
+          body: formData,
+          signal: AbortSignal.timeout(30000),
+        });
+
+        if (!dictateRes.ok) {
+          const errMsg = await parseSarvamError(dictateRes);
+          res.status(dictateRes.status >= 500 ? 502 : dictateRes.status).json({ error: errMsg });
+          return;
+        }
+
+        const dictateJson = (await dictateRes.json()) as {
+          request_id?: string;
+          text?: string;
+          transcript?: string;
+          language_code?: string | null;
+        };
+
+        const cleanedText = (dictateJson.text || dictateJson.transcript || '').trim();
+        if (!cleanedText) {
+          res.status(502).json({ error: 'Could not hear speech clearly. Please try again.' });
+          return;
+        }
+
+        res.json({
+          requestId: dictateJson.request_id || '',
+          text: cleanedText,
+          transcript: (dictateJson.transcript || cleanedText).trim(),
+          languageCode: dictateJson.language_code || 'auto',
+        });
+      } catch (error) {
+        const errObj = error as Error & { statusCode?: number };
+        const statusCode =
+          errObj.statusCode && errObj.statusCode >= 400 ? errObj.statusCode : 500;
+        res.status(statusCode).json({
+          error: errObj.message || 'Failed to dictate audio with Sarvam Dictate.',
+        });
+      } finally {
+        if (audioFile?.buffer) {
+          audioFile.buffer.fill(0);
+        }
+        req.file = undefined;
+      }
+    },
+  );
+
+  router.post('/ask-aangan', async (req: Request, res: Response) => {
+    try {
+      const apiKey = getSarvamApiKey();
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+      if (!prompt) {
+        res.status(400).json({ error: 'Please speak or type a request first.' });
+        return;
+      }
+      if (prompt.length > MAX_TEXT_LENGTH) {
+        res.status(400).json({ error: `Request must be ${MAX_TEXT_LENGTH} characters or less.` });
+        return;
+      }
+
+      interface CleanMember {
+        id: string;
+        name: string;
+        relation: string;
+        defaultLanguageCode: string;
+        speaker: 'priya' | 'shubh';
+      }
+
+      const rawMembers: unknown[] = Array.isArray(req.body?.members) ? req.body.members : [];
+      const cleanMembers: CleanMember[] = rawMembers
+        .slice(0, 20)
+        .map((entry): CleanMember => {
+          const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+          const id = typeof item.id === 'string' ? item.id.trim().slice(0, 48) : '';
+          const name = typeof item.name === 'string' ? item.name.trim().slice(0, 32) : '';
+          const relation =
+            typeof item.relation === 'string' ? item.relation.trim().slice(0, 32) : 'Family';
+          const langRaw =
+            typeof item.defaultLanguageCode === 'string' ? item.defaultLanguageCode.trim() : '';
+          const defaultLanguageCode = ALLOWED_LANGUAGE_CODES.has(langRaw) ? langRaw : 'en-IN';
+          const speaker: 'priya' | 'shubh' = item.voiceSpeaker === 'shubh' ? 'shubh' : 'priya';
+          return { id, name, relation, defaultLanguageCode, speaker };
+        })
+        .filter((m) => Boolean(m.id && m.name));
+
+      const resolveMember = (candidate?: string): CleanMember | null => {
+        const needle = (candidate || '').trim().toLowerCase();
+        if (!needle || needle === 'family-group' || needle === 'family' || needle === 'all') {
+          return null;
+        }
+        return (
+          cleanMembers.find((m) => m.id.toLowerCase() === needle) ||
+          cleanMembers.find((m) => m.name.toLowerCase() === needle) ||
+          cleanMembers.find((m) => m.relation.toLowerCase() === needle) ||
+          null
+        );
+      };
+
+      const memberDirectory =
+        cleanMembers.length > 0
+          ? cleanMembers
+              .map(
+                (m) =>
+                  `- id="${m.id}", name="${m.name}", relation="${m.relation}", defaultLanguage="${m.defaultLanguageCode}"`,
+              )
+              .join('\n')
+          : '- No individual members listed; only "family-group".';
+
+      const tools = [
+        {
+          type: 'function',
+          function: {
+            name: 'send_message',
+            description:
+              'Draft a message to send to a family member or the whole Family Group when the user wants to send, tell, text, remind, or wish someone.',
+            parameters: {
+              type: 'object',
+              properties: {
+                threadId: {
+                  type: 'string',
+                  description:
+                    'Target recipient ID: "family-group" for everyone, or an exact member id from the family list.',
+                },
+                messageText: {
+                  type: 'string',
+                  description:
+                    'Clear, warm, concise message body to send to the recipient (without extra wrapper chatter).',
+                },
+                targetLanguageCode: {
+                  type: 'string',
+                  description:
+                    'Optional language code if the user explicitly requested a language (e.g. hi-IN, ta-IN, en-IN). Otherwise use the recipient defaultLanguage.',
+                },
+              },
+              required: ['threadId', 'messageText'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'call_ideas',
+            description:
+              'Suggest 2 or 3 warm conversation topics or check-in questions for calling or talking to a family member when the user asks what to talk about or wants ideas.',
+            parameters: {
+              type: 'object',
+              properties: {
+                memberId: {
+                  type: 'string',
+                  description:
+                    'Target member id from the family list, or "family-group" if general.',
+                },
+                topicSummary: {
+                  type: 'string',
+                  description: 'One short line summarizing the call or check-in context.',
+                },
+                ideas: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '2 or 3 short, warm talking points or questions to ask.',
+                },
+              },
+              required: ['memberId', 'topicSummary', 'ideas'],
+            },
+          },
+        },
+      ];
+
+      const systemPrompt = [
+        'You are Aangan, a warm family assistant inside a shared home app.',
+        'Read the user request and call exactly ONE tool: send_message or call_ideas.',
+        'Family members in this house:',
+        memberDirectory,
+        'Rules:',
+        '- Match threadId / memberId strictly from the IDs above, or use "family-group" if addressed to the whole family or unclear.',
+        '- Supported language codes: en-IN, hi-IN, bn-IN, ta-IN, te-IN, kn-IN, ml-IN, mr-IN, gu-IN, pa-IN, od-IN.',
+        '- Keep output concise, practical, and friendly. Never invent member IDs.',
+      ].join('\n');
+
+      const chatRes = await fetch(`${SARVAM_BASE_URL}/v2/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': apiKey,
+        },
+        body: JSON.stringify({
+          model: 'sarvam-105b',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: prompt },
+          ],
+          tools,
+          tool_choice: 'required',
+          reasoning_effort: 'low',
+          temperature: 0.2,
+          max_tokens: 700,
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (!chatRes.ok) {
+        const chatErr = await parseSarvamError(chatRes);
+        res.status(chatRes.status >= 500 ? 502 : chatRes.status).json({ error: chatErr });
+        return;
+      }
+
+      const chatJson = (await chatRes.json()) as {
+        choices?: Array<{
+          message?: {
+            content?: string | null;
+            tool_calls?: Array<{
+              function?: {
+                name?: string;
+                arguments?: string;
+              };
+            }>;
+          };
+        }>;
+      };
+
+      const toolCall = chatJson.choices?.[0]?.message?.tool_calls?.[0]?.function;
+      const toolName = toolCall?.name?.trim();
+      if (!toolName || (toolName !== 'send_message' && toolName !== 'call_ideas')) {
+        res.status(502).json({
+          error: 'Could not determine whether to send a message or suggest call ideas. Please try rephrasing.',
+        });
+        return;
+      }
+
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        const rawArgs = typeof toolCall?.arguments === 'string' ? toolCall.arguments : '{}';
+        const decoded = JSON.parse(rawArgs) as unknown;
+        if (decoded && typeof decoded === 'object') {
+          parsedArgs = decoded as Record<string, unknown>;
+        }
+      } catch {
+        res.status(502).json({ error: 'Sarvam returned unreadable tool arguments. Please try again.' });
+        return;
+      }
+
+      if (toolName === 'send_message') {
+        const rawTarget = typeof parsedArgs.threadId === 'string' ? parsedArgs.threadId : '';
+        const matched = resolveMember(rawTarget);
+        const threadId = matched ? matched.id : 'family-group';
+        const recipientLabel = matched ? matched.name : 'Family Group';
+        const rawMessage =
+          typeof parsedArgs.messageText === 'string' ? parsedArgs.messageText.trim() : '';
+        const messageText = (rawMessage || prompt).slice(0, MAX_TEXT_LENGTH);
+        const rawLang =
+          typeof parsedArgs.targetLanguageCode === 'string'
+            ? parsedArgs.targetLanguageCode.trim()
+            : '';
+        const targetLanguageCode = ALLOWED_LANGUAGE_CODES.has(rawLang)
+          ? rawLang
+          : matched?.defaultLanguageCode || 'hi-IN';
+        const speaker: 'priya' | 'shubh' = matched ? matched.speaker : 'priya';
+
+        res.json({
+          action: 'send_message',
+          threadId,
+          recipientLabel,
+          messageText,
+          targetLanguageCode,
+          speaker,
+        });
+        return;
+      }
+
+      const rawMemberTarget = typeof parsedArgs.memberId === 'string' ? parsedArgs.memberId : '';
+      const matched = resolveMember(rawMemberTarget);
+      const memberId = matched ? matched.id : 'family-group';
+      const recipientLabel = matched ? matched.name : 'Family Group';
+      const targetLanguageCode = matched?.defaultLanguageCode || 'hi-IN';
+      const speaker: 'priya' | 'shubh' = matched ? matched.speaker : 'priya';
+      const rawTopic =
+        typeof parsedArgs.topicSummary === 'string' ? parsedArgs.topicSummary.trim() : '';
+      const topicSummary = (rawTopic || `Conversation ideas for ${recipientLabel}`).slice(0, 140);
+      const rawIdeas = Array.isArray(parsedArgs.ideas) ? parsedArgs.ideas : [];
+      const ideas = rawIdeas
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim().slice(0, 180))
+        .filter(Boolean)
+        .slice(0, 3);
+
+      if (ideas.length === 0) {
+        res.status(502).json({ error: 'Could not generate conversation ideas. Please try again.' });
+        return;
+      }
+
+      res.json({
+        action: 'call_ideas',
+        memberId,
+        recipientLabel,
+        targetLanguageCode,
+        speaker,
+        topicSummary,
+        ideas,
+      });
+    } catch (error) {
+      const errObj = error as Error & { statusCode?: number };
+      const statusCode =
+        errObj.statusCode && errObj.statusCode >= 400 ? errObj.statusCode : 500;
+      res.status(statusCode).json({
+        error: errObj.message || 'Failed to process Ask Aangan request.',
+      });
+    }
+  });
+
   return router;
 }

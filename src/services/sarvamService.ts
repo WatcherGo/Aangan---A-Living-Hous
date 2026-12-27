@@ -1,4 +1,4 @@
-import { SarvamLanguageCode } from '../types/family';
+import { FamilyMember, SarvamLanguageCode } from '../types/family';
 
 export interface TranslateAndSpeakResult {
   requestId: string;
@@ -13,6 +13,32 @@ export interface TranscribeAudioResult {
   transcript: string;
   languageCode: string;
 }
+
+export interface DictateAudioResult {
+  requestId: string;
+  text: string;
+  transcript: string;
+  languageCode: string;
+}
+
+export type AskAanganAction =
+  | {
+      action: 'send_message';
+      threadId: string;
+      recipientLabel: string;
+      messageText: string;
+      targetLanguageCode: SarvamLanguageCode;
+      speaker: 'priya' | 'shubh';
+    }
+  | {
+      action: 'call_ideas';
+      memberId: string;
+      recipientLabel: string;
+      targetLanguageCode: SarvamLanguageCode;
+      speaker: 'priya' | 'shubh';
+      topicSummary: string;
+      ideas: string[];
+    };
 
 export async function translateAndSpeakMessage(params: {
   text: string;
@@ -44,8 +70,7 @@ export async function translateAndSpeakMessage(params: {
   };
 }
 
-export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAudioResult> {
-  const formData = new FormData();
+function getAudioFilename(audioBlob: Blob): string {
   const ext = audioBlob.type.includes('wav')
     ? 'wav'
     : audioBlob.type.includes('mpeg') || audioBlob.type.includes('mp3')
@@ -55,7 +80,12 @@ export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAu
         : audioBlob.type.includes('ogg')
           ? 'ogg'
           : 'webm';
-  formData.append('audio', audioBlob, `voice-note.${ext}`);
+  return `voice-note.${ext}`;
+}
+
+export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAudioResult> {
+  const formData = new FormData();
+  formData.append('audio', audioBlob, getAudioFilename(audioBlob));
 
   const response = await fetch('/api/sarvam/transcribe', {
     method: 'POST',
@@ -75,4 +105,84 @@ export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAu
     transcript: payload.transcript,
     languageCode: payload.languageCode || 'unknown',
   };
+}
+
+export async function dictateAudioClip(
+  audioBlob: Blob,
+  vocabulary: string[] = [],
+): Promise<DictateAudioResult> {
+  const formData = new FormData();
+  formData.append('audio', audioBlob, getAudioFilename(audioBlob));
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const raw of vocabulary) {
+    const word = raw.trim();
+    if (!word) continue;
+    const key = word.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(word);
+    if (names.length >= 50) break;
+  }
+  if (names.length > 0) {
+    formData.append('vocabulary', JSON.stringify(names));
+  }
+
+  const response = await fetch('/api/sarvam/dictate', {
+    method: 'POST',
+    body: formData,
+  });
+
+  const payload = (await response.json()) as Partial<DictateAudioResult> & {
+    error?: string;
+  };
+
+  if (!response.ok || !payload.text) {
+    throw new Error(payload.error || 'Could not transcribe speech with Sarvam Dictate.');
+  }
+
+  return {
+    requestId: payload.requestId || '',
+    text: payload.text,
+    transcript: payload.transcript || payload.text,
+    languageCode: payload.languageCode || 'auto',
+  };
+}
+
+export async function askAanganPlan(
+  prompt: string,
+  members: FamilyMember[],
+): Promise<AskAanganAction> {
+  const response = await fetch('/api/sarvam/ask-aangan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt,
+      members: members.map((m) => ({
+        id: m.id,
+        name: m.name,
+        relation: m.relation,
+        defaultLanguageCode: m.defaultLanguageCode,
+        voiceSpeaker: m.voiceSpeaker,
+      })),
+    }),
+  });
+
+  const payload = (await response.json()) as Partial<AskAanganAction> & {
+    error?: string;
+  };
+
+  if (!response.ok || !payload.action) {
+    throw new Error(payload.error || 'Could not process Ask Aangan request.');
+  }
+
+  if (payload.action === 'send_message' && payload.messageText && payload.threadId) {
+    return payload as AskAanganAction;
+  }
+
+  if (payload.action === 'call_ideas' && Array.isArray(payload.ideas) && payload.ideas.length > 0) {
+    return payload as AskAanganAction;
+  }
+
+  throw new Error('Ask Aangan returned an incomplete action.');
 }

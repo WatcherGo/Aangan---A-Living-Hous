@@ -37,6 +37,7 @@ import {
   PixelBackIcon,
   PixelChatNavIcon,
   PixelGearIcon,
+  PixelMicIcon,
   PixelResetViewIcon,
 } from '../pixel/PixelIcons';
 import {
@@ -89,6 +90,7 @@ interface SandboxGameScreenProps {
   activeRoomId?: string;
   onSelectRoom?: (roomId: string) => void;
   onOpenSettings?: () => void;
+  onOpenAskAangan?: () => void;
   onOpenMemberChat?: () => void;
   onBackFromPersonalRoom?: () => void;
   placedItems?: PlacedRoomItem[];
@@ -120,6 +122,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   activeRoomId,
   onSelectRoom,
   onOpenSettings,
+  onOpenAskAangan,
   onOpenMemberChat,
   onBackFromPersonalRoom,
   placedItems = [],
@@ -499,6 +502,19 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             ) : null}
           </div>
         </header>
+
+        {onOpenAskAangan && !pendingItemName && !avatarPanelOpen ? (
+          <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] left-3 z-20">
+            <button
+              type="button"
+              onClick={onOpenAskAangan}
+              className="pixel-btn-primary min-h-[36px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] whitespace-nowrap"
+            >
+              <PixelMicIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>ASK AANGAN</span>
+            </button>
+          </div>
+        ) : null}
 
         {canGoHere ? (
           <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-3 z-20">
