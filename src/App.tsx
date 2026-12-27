@@ -45,14 +45,25 @@ import {
   upsertLocalHousePet,
 } from './services/housePetsStorage';
 import {
+  deleteLocalMemberLocation,
+  getLocalDemoClaimedMemberId,
+  getLocalMemberLocationsMap,
+  resolveMemberLocations,
+  saveLocalMemberLocation,
+  StoredLocationsMap,
+} from './services/memberLocationsStorage';
+import {
   getStoredDemoModeFlag,
   setActiveStorageScope,
   setStoredDemoModeFlag,
 } from './services/storageScope';
 import {
+  DEFAULT_CHARACTER_SPOT,
   FamilyMember,
   HumanAppearanceTraits,
   LIVING_ROOM_ID,
+  MemberLocation,
+  RoomCharacter,
   SAMPLE_FAMILY_MEMBERS,
   SarvamLanguageCode,
 } from './types/family';
@@ -71,10 +82,13 @@ const NAV_TITLES: Record<BottomNavTab, string> = {
 interface MemberSyncAdapter {
   members: FamilyMember[];
   avatars: Record<string, HumanAppearanceTraits>;
+  claimedMemberId: string | null;
+  locations: MemberLocation[];
   saveMember: (member: FamilyMember, isNew: boolean) => Promise<FamilyMember>;
   deleteMember: (memberId: string) => Promise<void>;
   saveAvatar: (memberId: string, traits: HumanAppearanceTraits) => Promise<void>;
   deleteAvatar: (memberId: string) => Promise<void>;
+  moveMyCharacter: (roomId: string, x: number, z: number) => Promise<MemberLocation>;
 }
 
 interface PetSyncAdapter {
@@ -120,6 +134,9 @@ function HouseWorkspace({
   const [localHousePets, setLocalHousePets] = useState<HousePet[]>(() =>
     syncedPetAdapter ? [] : getLocalHousePets(),
   );
+  const [localLocationsMap, setLocalLocationsMap] = useState<StoredLocationsMap>(() =>
+    syncedMemberAdapter ? {} : getLocalMemberLocationsMap(),
+  );
   const [placedItems, setPlacedItems] = useState<PlacedRoomItem[]>([]);
   const [localHumanAvatars, setLocalHumanAvatars] = useState<Record<string, HumanAppearanceTraits>>({});
   const [pendingPlacement, setPendingPlacement] = useState<PendingItemPlacement | null>(null);
@@ -128,6 +145,30 @@ function HouseWorkspace({
   const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
   const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
+
+  const activeClaimedMemberId = syncedMemberAdapter
+    ? syncedMemberAdapter.claimedMemberId
+    : getLocalDemoClaimedMemberId(familyMembers);
+
+  const memberLocations: MemberLocation[] = useMemo(
+    () =>
+      syncedMemberAdapter
+        ? syncedMemberAdapter.locations
+        : resolveMemberLocations(familyMembers, localLocationsMap),
+    [syncedMemberAdapter, familyMembers, localLocationsMap],
+  );
+
+  const myCharacterLocation: MemberLocation | null = useMemo(() => {
+    if (!activeClaimedMemberId) return null;
+    return (
+      memberLocations.find((loc) => loc.memberId === activeClaimedMemberId) ?? {
+        memberId: activeClaimedMemberId,
+        roomId: activeClaimedMemberId,
+        x: DEFAULT_CHARACTER_SPOT.x,
+        z: DEFAULT_CHARACTER_SPOT.z,
+      }
+    );
+  }, [activeClaimedMemberId, memberLocations]);
 
   useEffect(() => {
     let mounted = true;
@@ -178,6 +219,9 @@ function HouseWorkspace({
 
     if (!syncedPetAdapter) {
       setLocalHousePets(getLocalHousePets());
+    }
+    if (!isSyncedAccount) {
+      setLocalLocationsMap(getLocalMemberLocationsMap());
     }
 
     return () => {
@@ -371,6 +415,7 @@ function HouseWorkspace({
         return next;
       });
       void deleteHumanAvatar(memberId).catch(() => {});
+      setLocalLocationsMap(deleteLocalMemberLocation(memberId));
     }
 
     const roomItems = placedItems.filter((item) => item.roomId === memberId);
@@ -400,6 +445,17 @@ function HouseWorkspace({
       return;
     }
     setLocalHousePets(deleteLocalHousePet(petId));
+  };
+
+  const handleMoveMyCharacter = async (roomId: string, x: number, z: number) => {
+    if (syncedMemberAdapter) {
+      await syncedMemberAdapter.moveMyCharacter(roomId, x, z);
+      return;
+    }
+    if (!activeClaimedMemberId) return;
+    setLocalLocationsMap(
+      saveLocalMemberLocation(activeClaimedMemberId, roomId, x, z, familyMembers),
+    );
   };
 
   const handleCompleteOnboarding = async (entries: CreatedOnboardingMember[]) => {
@@ -477,6 +533,34 @@ function HouseWorkspace({
 
   const effectiveRoomId = activeRoomMember ? activeRoomMember.id : LIVING_ROOM_ID;
 
+  const currentRoomCharacters: RoomCharacter[] = useMemo(() => {
+    const validIds = new Set(familyMembers.map((member) => member.id));
+    return familyMembers
+      .map((member) => {
+        const rawLoc = memberLocations.find((loc) => loc.memberId === member.id);
+        const resolvedRoomId =
+          rawLoc && (rawLoc.roomId === LIVING_ROOM_ID || validIds.has(rawLoc.roomId))
+            ? rawLoc.roomId
+            : member.id;
+        const location: MemberLocation = rawLoc
+          ? { ...rawLoc, roomId: resolvedRoomId }
+          : {
+              memberId: member.id,
+              roomId: member.id,
+              x: DEFAULT_CHARACTER_SPOT.x,
+              z: DEFAULT_CHARACTER_SPOT.z,
+            };
+        return {
+          memberId: member.id,
+          name: member.name,
+          traits: humanAvatars[member.id] ?? suggestTraitsForMember(member),
+          location,
+          isClaimedByMe: member.id === activeClaimedMemberId,
+        };
+      })
+      .filter((entry) => entry.location.roomId === effectiveRoomId);
+  }, [familyMembers, memberLocations, humanAvatars, activeClaimedMemberId, effectiveRoomId]);
+
   if (!isSyncedAccount && !onboardingDone) {
     return (
       <OnboardingScreen
@@ -543,6 +627,10 @@ function HouseWorkspace({
                 ? () => handleDeleteMemberAvatar(activeRoomMember.id)
                 : undefined
             }
+            claimedMemberId={activeClaimedMemberId}
+            myCharacterLocation={myCharacterLocation}
+            roomCharacters={currentRoomCharacters}
+            onMoveMyCharacter={handleMoveMyCharacter}
           />
         ) : (
           <>
@@ -656,6 +744,7 @@ function AccountWorkspace({
   const deleteMember = useMutation(api.members.deleteMember);
   const saveAvatar = useMutation(api.members.saveAvatar);
   const deleteAvatar = useMutation(api.members.deleteAvatar);
+  const moveMyCharacter = useMutation(api.members.moveMyCharacter);
   const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
   const sendChatMessage = useMutation(api.chat.sendMessage);
   const ensureDefaultPet = useMutation(api.pets.ensureDefaultPet);
@@ -683,6 +772,8 @@ function AccountWorkspace({
     () => ({
       members,
       avatars: avatarsRecord,
+      claimedMemberId: houseState?.claimedMemberId ?? null,
+      locations: houseState?.locations ?? [],
       saveMember: async (member, isNew) => {
         const saved = await upsertMember({
           member,
@@ -702,8 +793,21 @@ function AccountWorkspace({
       deleteAvatar: async (memberId) => {
         await deleteAvatar({ memberId });
       },
+      moveMyCharacter: async (roomId, x, z) => {
+        return await moveMyCharacter({ roomId, x, z });
+      },
     }),
-    [members, avatarsRecord, upsertMember, deleteMember, saveAvatar, deleteAvatar],
+    [
+      members,
+      avatarsRecord,
+      houseState?.claimedMemberId,
+      houseState?.locations,
+      upsertMember,
+      deleteMember,
+      saveAvatar,
+      deleteAvatar,
+      moveMyCharacter,
+    ],
   );
 
   const mappedMessages: ChatMessage[] = useMemo(

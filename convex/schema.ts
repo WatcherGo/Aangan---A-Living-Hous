@@ -115,4 +115,13 @@ export default defineSchema({
   })
     .index('by_houseId', ['houseId'])
     .index('by_houseId_petId', ['houseId', 'petId']),
+  memberLocations: defineTable({
+    houseId: v.id('houses'),
+    memberId: v.string(),
+    roomId: v.string(),
+    x: v.number(),
+    z: v.number(),
+  })
+    .index('by_houseId', ['houseId'])
+    .index('by_houseId_memberId', ['houseId', 'memberId']),
 });

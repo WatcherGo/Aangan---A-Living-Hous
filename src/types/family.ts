@@ -201,3 +201,23 @@ export const DEFAULT_HUMAN_TRAITS: HumanAppearanceTraits = {
   outfitStyle: 'saree',
   dressColor: DRESS_COLORS[0],
 };
+
+export const DEFAULT_CHARACTER_SPOT = {
+  x: 0.05,
+  z: 0.15,
+} as const;
+
+export interface MemberLocation {
+  memberId: string;
+  roomId: string;
+  x: number;
+  z: number;
+}
+
+export interface RoomCharacter {
+  memberId: string;
+  name: string;
+  traits: HumanAppearanceTraits;
+  location: MemberLocation;
+  isClaimedByMe: boolean;
+}

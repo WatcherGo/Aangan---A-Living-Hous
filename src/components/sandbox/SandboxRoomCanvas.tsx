@@ -11,7 +11,11 @@ import {
   DEFAULT_CUSTOMIZATION,
   PetSandboxCustomization,
 } from '../../types/customization';
-import { HumanAppearanceTraits, RoomColorOverrides } from '../../types/family';
+import {
+  HumanAppearanceTraits,
+  RoomCharacter,
+  RoomColorOverrides,
+} from '../../types/family';
 import { PlacedRoomItem } from '../../types/itemCapture';
 import {
   DEFAULT_HOUSE_PET,
@@ -55,6 +59,8 @@ interface SandboxRoomCanvasProps {
   roomColorOverrides?: RoomColorOverrides;
   memberAvatarTraits?: HumanAppearanceTraits | null;
   avatarFocus?: boolean;
+  roomCharacters?: RoomCharacter[];
+  claimedMemberId?: string | null;
   pets?: HousePet[];
   selectedPetId?: string | null;
   petActionEvent?: MultiPetActionEvent | null;
@@ -201,6 +207,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   roomColorOverrides,
   memberAvatarTraits = null,
   avatarFocus = false,
+  roomCharacters = [],
+  claimedMemberId = null,
   pets = DEFAULT_PETS_LIST,
   selectedPetId = null,
   petActionEvent = null,
@@ -289,6 +297,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   useEffect(() => {
     syncAvatarFocusRef.current?.(avatarFocus);
   }, [avatarFocus]);
+
+  const roomCharactersRef = useRef<RoomCharacter[]>(roomCharacters);
+  roomCharactersRef.current = roomCharacters;
+
+  const claimedMemberIdRef = useRef<string | null>(claimedMemberId);
+  claimedMemberIdRef.current = claimedMemberId;
 
   const commandQueueRef = useRef<{
     petActions: { petId: string; type: MultiPetActionType }[];

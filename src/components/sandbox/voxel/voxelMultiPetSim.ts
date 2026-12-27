@@ -950,7 +950,7 @@ export function createMultiPetSimulation(opts: {
             earPerkTarget = -0.18;
             tailWagSpeed = 1.2;
             tailWagAmp = 0.06;
-            tailLift = actor.species === 'cat' ? -0.32 : -0.55;
+            tailLift = actor.species === 'cat' ? -0.82 : -0.55;
             targetLidClose = actor.sleepyBlinkTimer > 0 ? 0.34 : 1.0;
 
             const breath = reducedMotion ? 0 : Math.sin(localElapsed * 2.2) * 0.036;
@@ -1096,9 +1096,9 @@ export function createMultiPetSimulation(opts: {
         case 'walking': {
           const arrived = stepToward(actor, actor.targetPos.x, actor.targetPos.z, 1.55, dt);
           stridePhase = localElapsed * 9.5;
-          strideAmp = 0.66;
-          hopYTarget = Math.abs(Math.sin(localElapsed * 9.5)) * 0.08;
-          tailWagSpeed = actor.species === 'cat' ? 4.2 : 7.5;
+          strideAmp = actor.species === 'cat' ? 0.56 : 0.66;
+          hopYTarget = Math.abs(Math.sin(localElapsed * 9.5)) * (actor.species === 'cat' ? 0.035 : 0.08);
+          tailWagSpeed = actor.species === 'cat' ? 3.2 : 7.5;
 
           actor.stateTimer -= dt;
           if (arrived || actor.stateTimer <= 0) {
@@ -1200,8 +1200,9 @@ export function createMultiPetSimulation(opts: {
         actor.rig.setMoodIcon('none');
       }
       if (actor.rig.moodBubbleGroup.visible) {
+        const bubbleBaseY = actor.species === 'cat' ? 1.14 : 1.36;
         actor.rig.moodBubbleGroup.position.y =
-          (1.36 + Math.sin(localElapsed * 5) * 0.05) * actor.petSizeScale;
+          (bubbleBaseY + Math.sin(localElapsed * 5) * 0.05) * actor.petSizeScale;
         actor.rig.moodBubbleGroup.rotation.y =
           Math.atan2(ctx.cameraPosition.x - actor.pos.x, ctx.cameraPosition.z - actor.pos.z) -
           actor.yaw;
@@ -1296,19 +1297,34 @@ export function createMultiPetSimulation(opts: {
       const rightTwitch = actor.earTwitchTimer <= 0 && actor.earTwitchSide === 'right' ? 0.32 : 0;
       const runBounce = strideAmp * Math.sin(stridePhase * 2) * 0.14;
       const earStyle = actor.rig.getEarStyle();
-      const baseEarOut = earStyle === 'pointy' ? 0.07 : earStyle === 'long' ? 0.28 : 0.24;
-      const tipRest = earStyle === 'pointy' ? 0.02 : earStyle === 'long' ? 0.21 : 0.16;
-      const bounceMul = earStyle === 'pointy' ? 0.35 : 0.9;
+      const baseEarOut =
+        actor.species === 'cat'
+          ? 0.0
+          : earStyle === 'pointy'
+            ? 0.07
+            : earStyle === 'long'
+              ? 0.28
+              : 0.24;
+      const tipRest =
+        actor.species === 'cat'
+          ? 0.0
+          : earStyle === 'pointy'
+            ? 0.02
+            : earStyle === 'long'
+              ? 0.21
+              : 0.16;
+      const earFlexMul = actor.species === 'cat' ? 0.14 : 0.38;
+      const bounceMul = actor.species === 'cat' ? 0.12 : earStyle === 'pointy' ? 0.35 : 0.9;
 
       actor.leftEarBaseZ = THREE.MathUtils.damp(
         actor.leftEarBaseZ,
-        -baseEarOut - (earPerkTarget + leftTwitch) * 0.38 - runBounce,
+        -baseEarOut - (earPerkTarget + leftTwitch) * earFlexMul - runBounce,
         16,
         dt,
       );
       actor.rightEarBaseZ = THREE.MathUtils.damp(
         actor.rightEarBaseZ,
-        baseEarOut + (earPerkTarget + rightTwitch) * 0.38 + runBounce,
+        baseEarOut + (earPerkTarget + rightTwitch) * earFlexMul + runBounce,
         16,
         dt,
       );
@@ -1333,16 +1349,22 @@ export function createMultiPetSimulation(opts: {
 
       actor.rig.leftEarBasePivot.rotation.z = actor.leftEarBaseZ;
       actor.rig.rightEarBasePivot.rotation.z = actor.rightEarBaseZ;
-      actor.rig.leftEarBasePivot.rotation.x = Math.max(-0.2, (earPerkTarget + leftTwitch) * 0.35);
-      actor.rig.rightEarBasePivot.rotation.x = Math.max(-0.2, (earPerkTarget + rightTwitch) * 0.35);
+      actor.rig.leftEarBasePivot.rotation.x = Math.max(
+        -0.16,
+        (earPerkTarget + leftTwitch) * (actor.species === 'cat' ? 0.16 : 0.35),
+      );
+      actor.rig.rightEarBasePivot.rotation.x = Math.max(
+        -0.16,
+        (earPerkTarget + rightTwitch) * (actor.species === 'cat' ? 0.16 : 0.35),
+      );
       actor.rig.leftEarTipPivot.rotation.z = actor.leftEarTipZ;
       actor.rig.rightEarTipPivot.rotation.z = actor.rightEarTipZ;
 
-      // Tail animation (cat upright sway vs dog wag)
+      // Tail animation (cat upright stepped sway vs dog wag)
       if (actor.species === 'cat') {
         actor.rig.tailBasePivot.rotation.z = Math.sin(localElapsed * tailWagSpeed) * tailWagAmp;
         actor.rig.tailBasePivot.rotation.x =
-          -0.06 + tailLift + Math.cos(localElapsed * tailWagSpeed * 0.5) * 0.05;
+          -0.16 + tailLift + Math.cos(localElapsed * tailWagSpeed * 0.5) * 0.04;
         actor.rig.tailMidPivot.rotation.z =
           Math.sin(localElapsed * tailWagSpeed - 0.55) * tailWagAmp * 0.85;
         actor.rig.tailTipPivot.rotation.z =

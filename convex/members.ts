@@ -62,6 +62,59 @@ const memberInputValidator = v.object({
   roomColors: v.optional(roomColorsValidator),
 });
 
+const DEFAULT_CHARACTER_X = 0.05;
+const DEFAULT_CHARACTER_Z = 0.15;
+
+const memberLocationValidator = v.object({
+  memberId: v.string(),
+  roomId: v.string(),
+  x: v.number(),
+  z: v.number(),
+});
+
+function clampFloorCoord(
+  rawX: number,
+  rawZ: number,
+  isLivingRoom: boolean,
+): { x: number; z: number } {
+  let cx = Math.max(-2.38, Math.min(2.42, rawX));
+  let cz = Math.max(-2.18, Math.min(2.42, rawZ));
+
+  for (let pass = 0; pass < 2; pass++) {
+    cx = Math.max(-2.38, Math.min(2.42, cx));
+    cz = Math.max(-2.18, Math.min(2.42, cz));
+
+    if (cx < -1.0 && cz < -1.05) {
+      if (-1.0 - cx < -1.05 - cz) cx = -1.0;
+      else cz = -1.05;
+    }
+    if (isLivingRoom && cx < -1.06 && cz > 1.52) {
+      if (-1.06 - cx < cz - 1.52) cx = -1.06;
+      else cz = 1.52;
+    }
+    if (cx > 1.38 && cz > 1.38) {
+      if (cx - 1.38 < cz - 1.38) cx = 1.38;
+      else cz = 1.38;
+    }
+    if (cx > 0.72 && cz > 1.75) {
+      if (cx - 0.72 < cz - 1.75) cx = 0.72;
+      else cz = 1.75;
+    }
+    if (cz < -2.12 && cx > -1.15 && cx < 1.78) {
+      cz = -2.12;
+    }
+    if (cx > 1.82 && cz < -1.82) {
+      if (cx - 1.82 < -1.82 - cz) cx = 1.82;
+      else cz = -1.82;
+    }
+  }
+
+  return {
+    x: Math.round(cx * 1000) / 1000,
+    z: Math.round(cz * 1000) / 1000,
+  };
+}
+
 function sanitizeHex(raw: string, fallback: string): string {
   const trimmed = raw.trim().toUpperCase();
   return HEX_RE.test(trimmed) ? trimmed : fallback;
@@ -179,11 +232,12 @@ export const getHouseState = query({
     ),
     claimedMemberId: v.union(v.null(), v.string()),
     claimedMemberIds: v.array(v.string()),
+    locations: v.array(memberLocationValidator),
   }),
   handler: async (ctx) => {
     const { houseId, membership } = await requireHouseMember(ctx);
 
-    const [memberDocs, avatarDocs, houseMemberDocs] = await Promise.all([
+    const [memberDocs, avatarDocs, houseMemberDocs, locationDocs] = await Promise.all([
       ctx.db
         .query('familyMembers')
         .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
@@ -196,10 +250,21 @@ export const getHouseState = query({
         .query('houseMembers')
         .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
         .collect(),
+      ctx.db
+        .query('memberLocations')
+        .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+        .collect(),
     ]);
 
     memberDocs.sort((a, b) => a._creationTime - b._creationTime);
     const validMemberIds = new Set(memberDocs.map((doc) => doc.memberId));
+
+    const locationByMemberId = new Map<string, (typeof locationDocs)[number]>();
+    for (const loc of locationDocs) {
+      if (validMemberIds.has(loc.memberId)) {
+        locationByMemberId.set(loc.memberId, loc);
+      }
+    }
 
     const claimedMemberIds: string[] = [];
     for (const row of houseMemberDocs) {
@@ -232,6 +297,30 @@ export const getHouseState = query({
         })),
       claimedMemberId: myClaimedMemberId,
       claimedMemberIds,
+      locations: memberDocs.map((doc) => {
+        const saved = locationByMemberId.get(doc.memberId);
+        const roomValid =
+          saved && (saved.roomId === 'living-room' || validMemberIds.has(saved.roomId));
+        if (saved && roomValid && Number.isFinite(saved.x) && Number.isFinite(saved.z)) {
+          const clamped = clampFloorCoord(
+            saved.x,
+            saved.z,
+            saved.roomId === 'living-room',
+          );
+          return {
+            memberId: doc.memberId,
+            roomId: saved.roomId,
+            x: clamped.x,
+            z: clamped.z,
+          };
+        }
+        return {
+          memberId: doc.memberId,
+          roomId: doc.memberId,
+          x: DEFAULT_CHARACTER_X,
+          z: DEFAULT_CHARACTER_Z,
+        };
+      }),
     };
   },
 });
@@ -462,7 +551,109 @@ export const deleteMember = mutation({
       await ctx.db.patch(row._id, { claimedMemberId: undefined });
     }
 
+    const ownLocation = await ctx.db
+      .query('memberLocations')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+    if (ownLocation) {
+      await ctx.db.delete(ownLocation._id);
+    }
+
+    const allLocations = await ctx.db
+      .query('memberLocations')
+      .withIndex('by_houseId', (q) => q.eq('houseId', houseId))
+      .collect();
+    for (const loc of allLocations) {
+      if (loc.roomId === memberId) {
+        await ctx.db.patch(loc._id, {
+          roomId: loc.memberId,
+          x: DEFAULT_CHARACTER_X,
+          z: DEFAULT_CHARACTER_Z,
+        });
+      }
+    }
+
     return null;
+  },
+});
+
+export const moveMyCharacter = mutation({
+  args: {
+    roomId: v.string(),
+    x: v.number(),
+    z: v.number(),
+  },
+  returns: memberLocationValidator,
+  handler: async (ctx, args) => {
+    const { houseId, membership } = await requireHouseMember(ctx);
+    if (!membership.claimedMemberId) {
+      throw new ConvexError('Claim your family profile before moving your character.');
+    }
+    const memberId = membership.claimedMemberId;
+
+    const ownMember = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+    if (!ownMember) {
+      throw new ConvexError('Your claimed family profile was not found in this house.');
+    }
+
+    const targetRoomId = args.roomId.trim().slice(0, 48);
+    if (!targetRoomId || targetRoomId === 'pet') {
+      throw new ConvexError('Invalid target room.');
+    }
+    if (targetRoomId !== 'living-room') {
+      const targetMember = await ctx.db
+        .query('familyMembers')
+        .withIndex('by_houseId_memberId', (q) =>
+          q.eq('houseId', houseId).eq('memberId', targetRoomId),
+        )
+        .first();
+      if (!targetMember) {
+        throw new ConvexError('That room is no longer in this house.');
+      }
+    }
+
+    if (!Number.isFinite(args.x) || !Number.isFinite(args.z)) {
+      throw new ConvexError('Invalid destination coordinates.');
+    }
+
+    const clamped = clampFloorCoord(args.x, args.z, targetRoomId === 'living-room');
+
+    const existing = await ctx.db
+      .query('memberLocations')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        roomId: targetRoomId,
+        x: clamped.x,
+        z: clamped.z,
+      });
+    } else {
+      await ctx.db.insert('memberLocations', {
+        houseId,
+        memberId,
+        roomId: targetRoomId,
+        x: clamped.x,
+        z: clamped.z,
+      });
+    }
+
+    return {
+      memberId,
+      roomId: targetRoomId,
+      x: clamped.x,
+      z: clamped.z,
+    };
   },
 });
 

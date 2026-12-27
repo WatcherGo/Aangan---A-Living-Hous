@@ -6,12 +6,20 @@ import { PixelChevronRightIcon } from '../pixel/PixelIcons';
 import { FamilyMemberModal } from './FamilyMemberModal';
 import { FamilyPetModal } from './FamilyPetModal';
 
-const COAT_BADGE_COLORS: Record<CoatStyle, { bg: string; text: string; label: string }> = {
+const DOG_COAT_BADGE_COLORS: Record<CoatStyle, { bg: string; text: string; label: string }> = {
   apricot: { bg: '#D9822B', text: '#1d1b18', label: 'Apricot' },
   cream: { bg: '#ECCE94', text: '#1d1b18', label: 'Cream' },
   cocoa: { bg: '#7D4D30', text: '#f6f2e8', label: 'Cocoa' },
   tuxedo: { bg: '#2F333B', text: '#f6f2e8', label: 'Tuxedo' },
   dalmatian: { bg: '#F5F2EA', text: '#1d1b18', label: 'Spotted' },
+};
+
+const CAT_COAT_BADGE_COLORS: Record<CoatStyle, { bg: string; text: string; label: string }> = {
+  apricot: { bg: '#F27D31', text: '#1d1b18', label: 'Ginger' },
+  cream: { bg: '#DFCBB5', text: '#1d1b18', label: 'Sand' },
+  cocoa: { bg: '#AC7143', text: '#f6f2e8', label: 'Cinnamon' },
+  tuxedo: { bg: '#7392B5', text: '#1d1b18', label: 'Blue Grey' },
+  dalmatian: { bg: '#F8F6F0', text: '#C44812', label: 'Calico' },
 };
 
 interface FamilyListScreenProps {
@@ -173,7 +181,9 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
           ) : (
             <ul className="flex flex-col gap-2.5">
               {pets.map((pet) => {
-                const badge = COAT_BADGE_COLORS[pet.look.coat];
+                const badge = (
+                  pet.species === 'cat' ? CAT_COAT_BADGE_COLORS : DOG_COAT_BADGE_COLORS
+                )[pet.look.coat];
                 const speciesLabel = pet.species === 'cat' ? 'Cat' : 'Dog';
                 const sizeLabel =
                   pet.look.size.charAt(0).toUpperCase() + pet.look.size.slice(1);

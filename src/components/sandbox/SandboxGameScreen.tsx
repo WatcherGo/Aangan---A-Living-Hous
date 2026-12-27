@@ -17,8 +17,11 @@ import {
   recordHabitEvent,
 } from '../../services/storage';
 import {
+  DEFAULT_CHARACTER_SPOT,
   DEFAULT_HUMAN_TRAITS,
   HumanAppearanceTraits,
+  MemberLocation,
+  RoomCharacter,
   RoomColorOverrides,
 } from '../../types/family';
 import { ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
@@ -97,6 +100,10 @@ interface SandboxGameScreenProps {
   memberAvatarTraits?: HumanAppearanceTraits | null;
   onSaveMemberAvatar?: (traits: HumanAppearanceTraits) => Promise<void> | void;
   onDeleteMemberAvatar?: () => Promise<void> | void;
+  claimedMemberId?: string | null;
+  myCharacterLocation?: MemberLocation | null;
+  roomCharacters?: RoomCharacter[];
+  onMoveMyCharacter?: (roomId: string, x: number, z: number) => Promise<void> | void;
 }
 
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
@@ -124,6 +131,10 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   memberAvatarTraits = null,
   onSaveMemberAvatar,
   onDeleteMemberAvatar,
+  claimedMemberId = null,
+  myCharacterLocation = null,
+  roomCharacters = [],
+  onMoveMyCharacter,
 }) => {
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
@@ -134,6 +145,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [petActionEvent, setPetActionEvent] = useState<MultiPetActionEvent | null>(null);
   const petActionNonceRef = useRef(0);
   const [editingPet, setEditingPet] = useState<HousePet | null>(null);
+  const [movingHere, setMovingHere] = useState(false);
 
   const livingRoomPets = useMemo<HousePet[]>(() => {
     if (pets && pets.length > 0) {
@@ -310,6 +322,28 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
     });
   };
 
+  const canGoHere =
+    Boolean(claimedMemberId) &&
+    Boolean(onMoveMyCharacter) &&
+    Boolean(myCharacterLocation) &&
+    myCharacterLocation?.roomId !== effectiveRoomKey &&
+    !pendingItemName &&
+    !avatarPanelOpen;
+
+  const handleGoHere = async () => {
+    if (!onMoveMyCharacter || movingHere) return;
+    setMovingHere(true);
+    try {
+      await onMoveMyCharacter(
+        effectiveRoomKey,
+        DEFAULT_CHARACTER_SPOT.x,
+        DEFAULT_CHARACTER_SPOT.z,
+      );
+    } finally {
+      setMovingHere(false);
+    }
+  };
+
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
       {/* Edge-to-Edge 3D Voxel Diorama Room */}
@@ -326,6 +360,8 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             isMemberRoom ? (avatarDraftPreview ?? memberAvatarTraits) : null
           }
           avatarFocus={avatarPanelOpen && isMemberRoom}
+          roomCharacters={roomCharacters}
+          claimedMemberId={claimedMemberId}
           pets={isMemberRoom ? undefined : livingRoomPets}
           selectedPetId={isMemberRoom ? null : selectedPetId}
           petActionEvent={isMemberRoom ? null : petActionEvent}
@@ -447,6 +483,19 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             ) : null}
           </div>
         </header>
+
+        {canGoHere ? (
+          <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-3 z-20">
+            <button
+              type="button"
+              disabled={movingHere}
+              onClick={handleGoHere}
+              className="pixel-btn-primary min-h-[36px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18]"
+            >
+              {movingHere ? 'MOVING...' : 'GO HERE'}
+            </button>
+          </div>
+        ) : null}
 
         {/* Minimal Placement Mode Prompt */}
         {pendingItemName ? (

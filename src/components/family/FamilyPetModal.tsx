@@ -21,12 +21,20 @@ interface FamilyPetModalProps {
   onClose: () => void;
 }
 
-const COAT_OPTIONS: Record<CoatStyle, { label: string; color: string }> = {
+const DOG_COAT_OPTIONS: Record<CoatStyle, { label: string; color: string }> = {
   apricot: { label: 'Apricot', color: '#D9822B' },
   cream: { label: 'Cream', color: '#ECCE94' },
   cocoa: { label: 'Cocoa', color: '#7D4D30' },
   tuxedo: { label: 'Tuxedo', color: '#2F333B' },
   dalmatian: { label: 'Spotted', color: '#F5F2EA' },
+};
+
+const CAT_COAT_OPTIONS: Record<CoatStyle, { label: string; color: string }> = {
+  tuxedo: { label: 'Blue Grey', color: '#7392B5' },
+  cream: { label: 'Sand', color: '#DFCBB5' },
+  apricot: { label: 'Ginger', color: '#F27D31' },
+  cocoa: { label: 'Cinnamon', color: '#AC7143' },
+  dalmatian: { label: 'Calico', color: '#EA5C16' },
 };
 
 const EAR_LABELS: Record<EarStyle, string> = {
@@ -77,6 +85,7 @@ export const FamilyPetModal: React.FC<FamilyPetModalProps> = ({
   const [coat, setCoat] = useState<CoatStyle>(
     initialPet?.look.coat ?? DEFAULT_HOUSE_PET_LOOK.coat,
   );
+  const [coatTouched, setCoatTouched] = useState(!isNew);
   const [ears, setEars] = useState<EarStyle>(
     initialPet?.look.ears ?? DEFAULT_HOUSE_PET_LOOK.ears,
   );
@@ -98,6 +107,9 @@ export const FamilyPetModal: React.FC<FamilyPetModalProps> = ({
     setSpecies(nextSpecies);
     if (isNew && !earsTouched) {
       setEars(nextSpecies === 'cat' ? 'pointy' : 'floppy');
+    }
+    if (isNew && !coatTouched) {
+      setCoat(nextSpecies === 'cat' ? 'tuxedo' : DEFAULT_HOUSE_PET_LOOK.coat);
     }
   };
 
@@ -219,12 +231,15 @@ export const FamilyPetModal: React.FC<FamilyPetModalProps> = ({
           <div className="flex flex-wrap gap-1.5">
             {COAT_ORDER.map((option) => {
               const active = coat === option;
-              const info = COAT_OPTIONS[option];
+              const info = (species === 'cat' ? CAT_COAT_OPTIONS : DOG_COAT_OPTIONS)[option];
               return (
                 <button
                   key={option}
                   type="button"
-                  onClick={() => setCoat(option)}
+                  onClick={() => {
+                    setCoat(option);
+                    setCoatTouched(true);
+                  }}
                   className={`px-2 py-1 border-2 flex items-center gap-1.5 cursor-pointer ${
                     active
                       ? 'border-[#1d1b18] bg-[#1d1b18] text-[#f6f2e8]'

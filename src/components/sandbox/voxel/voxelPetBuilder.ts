@@ -16,6 +16,7 @@ export type PetMoodIcon = 'none' | 'treat' | 'ball';
 export interface VoxelLegRefs {
   hip: THREE.Group;
   knee: THREE.Group;
+  setSpecies: (isCat: boolean, showTabby: boolean) => void;
 }
 
 export interface VoxelPetRefs {
@@ -56,19 +57,18 @@ export interface VoxelPetRefs {
   applyLookCustomization: (look: LookCustomization, species?: PetSpecies) => void;
 }
 
-const COAT_PALETTES: Record<
-  CoatStyle,
-  {
-    coat: string;
-    dark: string;
-    warm: string;
-    belly: string;
-    cream: string;
-    earInner: string;
-    spots: boolean;
-    lightWhiskers: boolean;
-  }
-> = {
+interface CoatPalette {
+  coat: string;
+  dark: string;
+  warm: string;
+  belly: string;
+  cream: string;
+  earInner: string;
+  spots: boolean;
+  tabby: boolean;
+}
+
+const DOG_COAT_PALETTES: Record<CoatStyle, CoatPalette> = {
   apricot: {
     coat: '#D9822B',
     dark: '#B25E19',
@@ -77,7 +77,7 @@ const COAT_PALETTES: Record<
     cream: '#F6F2E8',
     earInner: '#F2C3B2',
     spots: false,
-    lightWhiskers: false,
+    tabby: false,
   },
   cream: {
     coat: '#ECCE94',
@@ -87,7 +87,7 @@ const COAT_PALETTES: Record<
     cream: '#FFF9ED',
     earInner: '#F5CBC0',
     spots: false,
-    lightWhiskers: false,
+    tabby: false,
   },
   cocoa: {
     coat: '#7D4D30',
@@ -97,7 +97,7 @@ const COAT_PALETTES: Record<
     cream: '#EFE2CF',
     earInner: '#D99E93',
     spots: false,
-    lightWhiskers: true,
+    tabby: false,
   },
   tuxedo: {
     coat: '#2F333B',
@@ -107,7 +107,7 @@ const COAT_PALETTES: Record<
     cream: '#F6F2E8',
     earInner: '#D8A29C',
     spots: false,
-    lightWhiskers: true,
+    tabby: false,
   },
   dalmatian: {
     coat: '#F5F2EA',
@@ -117,7 +117,60 @@ const COAT_PALETTES: Record<
     cream: '#FCFBF7',
     earInner: '#E7B0A8',
     spots: true,
-    lightWhiskers: false,
+    tabby: false,
+  },
+};
+
+const CAT_COAT_PALETTES: Record<CoatStyle, CoatPalette> = {
+  apricot: {
+    coat: '#F27D31',
+    dark: '#C44812',
+    warm: '#F79A54',
+    belly: '#FAD0A8',
+    cream: '#FFF2E0',
+    earInner: '#F6B8AA',
+    spots: false,
+    tabby: true,
+  },
+  cream: {
+    coat: '#DFCBB5',
+    dark: '#AD9478',
+    warm: '#EBDBC9',
+    belly: '#F4EAE0',
+    cream: '#FFFDF8',
+    earInner: '#F3C0B6',
+    spots: false,
+    tabby: true,
+  },
+  cocoa: {
+    coat: '#AC7143',
+    dark: '#633918',
+    warm: '#C18657',
+    belly: '#DBB592',
+    cream: '#F5E7D6',
+    earInner: '#E2A699',
+    spots: false,
+    tabby: true,
+  },
+  tuxedo: {
+    coat: '#7392B5',
+    dark: '#496689',
+    warm: '#8CA8C7',
+    belly: '#C7D6E6',
+    cream: '#EEF3F8',
+    earInner: '#E8B8C0',
+    spots: false,
+    tabby: true,
+  },
+  dalmatian: {
+    coat: '#F8F6F0',
+    dark: '#EA5C16',
+    warm: '#F2EDE2',
+    belly: '#FFFFFF',
+    cream: '#FFFFFF',
+    earInner: '#F6B8AA',
+    spots: true,
+    tabby: false,
   },
 };
 
@@ -131,7 +184,7 @@ const COLLAR_PALETTES: Record<
   berry: { band: '#7A3E6B', tag: '#F7CC4D' },
 };
 
-const DOG_SIZE_SCALES: Record<DogSizeStyle, number> = {
+const PET_SIZE_SCALES: Record<DogSizeStyle, number> = {
   small: 0.84,
   medium: 1.0,
   large: 1.17,
@@ -176,8 +229,6 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
   const tagMat = tracker.makeMat('#F4B41B', { roughness: 0.62 });
   const darkMat = tracker.makeMat('#1D1B18', { roughness: 0.85 });
   const noseMat = tracker.makeMat('#26221E', { roughness: 0.52 });
-  const catNoseMat = tracker.makeMat('#DC7882', { roughness: 0.62 });
-  const whiskerMat = tracker.makeMat('#2F2A25', { roughness: 0.78 });
   const eyeScleraMat = tracker.makeMat('#EDE9DF', { roughness: 0.85 });
   const eyeShineMat = tracker.makeMat('#FFFFFF', {
     roughness: 0.35,
@@ -245,58 +296,99 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
   petHitBox.position.set(0, 0.55, 0.05);
   rootGroup.add(petHitBox);
 
-  // 1. Articulated 2-Segment Legs + Lighter Paw Socks + 3-Toe Micro-Voxels
-  const makeLeg = (x: number, z: number): VoxelLegRefs => {
+  // 1. Articulated 2-Segment Legs
+  // Dog: taller sturdy puppy legs with white socks & claws
+  // Cat: short stubby pixel-block corner legs flush with body sides & front/back (per reference!)
+  const makeLeg = (dogX: number, dogZ: number, catX: number, catZ: number): VoxelLegRefs => {
     const hip = new THREE.Group();
-    hip.position.set(x, 0.24, z);
-    addBlock(hip, 0.145, 0.115, 0.145, 0, -0.055, 0, coatMat);
-    addBlock(hip, 0.125, 0.04, 0.125, 0, 0.005, 0, coatWarmMat);
+    hip.position.set(dogX, 0.24, dogZ);
+
+    const dogUpper = new THREE.Group();
+    addBlock(dogUpper, 0.145, 0.115, 0.145, 0, -0.055, 0, coatMat);
+    addBlock(dogUpper, 0.125, 0.04, 0.125, 0, 0.005, 0, coatWarmMat);
+    hip.add(dogUpper);
+
+    const catUpper = new THREE.Group();
+    addBlock(catUpper, 0.105, 0.095, 0.105, 0, -0.035, 0, coatMat);
+    catUpper.visible = false;
+    hip.add(catUpper);
 
     const knee = new THREE.Group();
     knee.position.set(0, -0.105, 0);
-    addBlock(knee, 0.125, 0.085, 0.125, 0, -0.04, 0, coatWarmMat);
-    addBlock(knee, 0.15, 0.055, 0.17, 0, -0.105, 0.018, creamMat);
-    // Crisp 3-toe pixel nubs & subtle claw specks
-    addBlock(knee, 0.036, 0.036, 0.045, -0.048, -0.116, 0.105, creamMat);
-    addBlock(knee, 0.036, 0.038, 0.05, 0, -0.116, 0.11, creamMat);
-    addBlock(knee, 0.036, 0.036, 0.045, 0.048, -0.116, 0.105, creamMat);
-    addBlock(knee, 0.022, 0.02, 0.024, -0.048, -0.124, 0.126, darkMat, false, false);
-    addBlock(knee, 0.022, 0.02, 0.024, 0, -0.124, 0.132, darkMat, false, false);
-    addBlock(knee, 0.022, 0.02, 0.024, 0.048, -0.124, 0.126, darkMat, false, false);
-    // Soft paw pad underneath
-    addBlock(knee, 0.1, 0.018, 0.1, 0, -0.135, 0.025, bellyMat, false, false);
-    hip.add(knee);
 
+    const dogLower = new THREE.Group();
+    addBlock(dogLower, 0.125, 0.085, 0.125, 0, -0.04, 0, coatWarmMat);
+    addBlock(dogLower, 0.15, 0.055, 0.17, 0, -0.105, 0.018, creamMat);
+    addBlock(dogLower, 0.036, 0.036, 0.045, -0.048, -0.116, 0.105, creamMat);
+    addBlock(dogLower, 0.036, 0.038, 0.05, 0, -0.116, 0.11, creamMat);
+    addBlock(dogLower, 0.036, 0.036, 0.045, 0.048, -0.116, 0.105, creamMat);
+    addBlock(dogLower, 0.022, 0.02, 0.024, -0.048, -0.124, 0.126, darkMat, false, false);
+    addBlock(dogLower, 0.022, 0.02, 0.024, 0, -0.124, 0.132, darkMat, false, false);
+    addBlock(dogLower, 0.022, 0.02, 0.024, 0.048, -0.124, 0.126, darkMat, false, false);
+    addBlock(dogLower, 0.1, 0.018, 0.1, 0, -0.135, 0.025, bellyMat, false, false);
+    knee.add(dogLower);
+
+    const catLower = new THREE.Group();
+    addBlock(catLower, 0.105, 0.102, 0.105, 0, -0.05, 0, coatMat);
+    // Subtle tiny horizontal leg tabby stripe
+    const catLegStripe = addBlock(
+      catLower,
+      0.112,
+      0.028,
+      0.112,
+      0,
+      -0.025,
+      0,
+      coatDarkMat,
+      false,
+      false,
+    );
+    // Crisp white paw bottom for tuxedo or light paw highlight
+    addBlock(catLower, 0.105, 0.024, 0.114, 0, -0.088, 0.005, coatWarmMat);
+    catLower.visible = false;
+    knee.add(catLower);
+
+    hip.add(knee);
     scaleGroup.add(hip);
-    return { hip, knee };
+
+    return {
+      hip,
+      knee,
+      setSpecies: (isCat: boolean, showTabby: boolean) => {
+        hip.position.set(isCat ? catX : dogX, isCat ? 0.18 : 0.24, isCat ? catZ : dogZ);
+        knee.position.set(0, isCat ? -0.075 : -0.105, 0);
+        dogUpper.visible = !isCat;
+        dogLower.visible = !isCat;
+        catUpper.visible = isCat;
+        catLower.visible = isCat;
+        catLegStripe.visible = isCat && showTabby;
+      },
+    };
   };
 
-  const legFL = makeLeg(0.155, 0.19);
-  const legFR = makeLeg(-0.155, 0.19);
-  const legBL = makeLeg(0.145, -0.195);
-  const legBR = makeLeg(-0.145, -0.195);
+  const legFL = makeLeg(0.155, 0.19, 0.125, 0.145);
+  const legFR = makeLeg(-0.155, 0.19, -0.125, 0.145);
+  const legBL = makeLeg(0.145, -0.195, 0.125, -0.185);
+  const legBR = makeLeg(-0.145, -0.195, -0.125, -0.185);
 
-  // 2. Layered Body & Tapered Proportions + Haunch/Chest Fur Steps
+  // 2. Species-Specific Bodies
   const bodyGroup = new THREE.Group();
   bodyGroup.position.set(0, 0.37, 0);
   scaleGroup.add(bodyGroup);
 
-  addBlock(bodyGroup, 0.5, 0.32, 0.31, 0, 0.01, 0.12, coatMat);
-  addBlock(bodyGroup, 0.44, 0.29, 0.29, 0, 0.0, -0.14, coatMat);
-  addBlock(bodyGroup, 0.39, 0.055, 0.38, 0, 0.17, -0.05, coatDarkMat);
-  addBlock(bodyGroup, 0.43, 0.04, 0.22, 0, 0.155, -0.08, coatDarkMat);
-  // Subtle shoulder & haunch fur shading steps
-  addBlock(bodyGroup, 0.53, 0.14, 0.16, 0, 0.03, 0.1, coatWarmMat);
-  addBlock(bodyGroup, 0.47, 0.14, 0.15, 0, 0.01, -0.15, coatWarmMat);
-  addBlock(bodyGroup, 0.36, 0.09, 0.44, 0, -0.115, 0.0, bellyMat);
+  const dogBodyGroup = new THREE.Group();
+  addBlock(dogBodyGroup, 0.5, 0.32, 0.31, 0, 0.01, 0.12, coatMat);
+  addBlock(dogBodyGroup, 0.44, 0.29, 0.29, 0, 0.0, -0.14, coatMat);
+  addBlock(dogBodyGroup, 0.39, 0.055, 0.38, 0, 0.17, -0.05, coatDarkMat);
+  addBlock(dogBodyGroup, 0.43, 0.04, 0.22, 0, 0.155, -0.08, coatDarkMat);
+  addBlock(dogBodyGroup, 0.53, 0.14, 0.16, 0, 0.03, 0.1, coatWarmMat);
+  addBlock(dogBodyGroup, 0.47, 0.14, 0.15, 0, 0.01, -0.15, coatWarmMat);
+  addBlock(dogBodyGroup, 0.36, 0.09, 0.44, 0, -0.115, 0.0, bellyMat);
+  addBlock(dogBodyGroup, 0.42, 0.23, 0.14, 0, 0.03, 0.25, creamMat);
+  addBlock(dogBodyGroup, 0.29, 0.15, 0.08, 0, 0.01, 0.31, creamMat);
+  addBlock(dogBodyGroup, 0.18, 0.09, 0.05, 0, -0.03, 0.345, creamMat);
+  addBlock(dogBodyGroup, 0.1, 0.06, 0.04, 0, -0.075, 0.355, creamMat);
 
-  addBlock(bodyGroup, 0.42, 0.23, 0.14, 0, 0.03, 0.25, creamMat);
-  addBlock(bodyGroup, 0.29, 0.15, 0.08, 0, 0.01, 0.31, creamMat);
-  // Stepped chest ruff pixel tufts
-  addBlock(bodyGroup, 0.18, 0.09, 0.05, 0, -0.03, 0.345, creamMat);
-  addBlock(bodyGroup, 0.1, 0.06, 0.04, 0, -0.075, 0.355, creamMat);
-
-  // Optional Dalmatian / spotted body spots
   const dalmatianSpotsGroup = new THREE.Group();
   addBlock(dalmatianSpotsGroup, 0.04, 0.09, 0.11, 0.252, 0.04, 0.1, coatDarkMat, false, false);
   addBlock(dalmatianSpotsGroup, 0.04, 0.08, 0.09, -0.252, 0.06, -0.1, coatDarkMat, false, false);
@@ -306,105 +398,270 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
   addBlock(dalmatianSpotsGroup, 0.07, 0.03, 0.08, -0.1, 0.19, 0.04, coatDarkMat, false, false);
   addBlock(dalmatianSpotsGroup, 0.05, 0.05, 0.04, 0.16, -0.06, -0.275, coatDarkMat, false, false);
   dalmatianSpotsGroup.visible = false;
-  bodyGroup.add(dalmatianSpotsGroup);
+  dogBodyGroup.add(dalmatianSpotsGroup);
+  bodyGroup.add(dogBodyGroup);
 
-  // Collar + brass clasp + side rivet studs + dangling gold bell/tag pivot
+  // Cat compact voxel loaf body (narrower than head, level rectangular back, short legs underneath)
+  const catBodyGroup = new THREE.Group();
+  catBodyGroup.position.set(0, -0.1, -0.01);
+  addBlock(catBodyGroup, 0.36, 0.25, 0.44, 0, 0, -0.01, coatMat);
+  // Tuxedo white chest/belly bib (hidden on tabby unless tuxedo)
+  const catTuxedoBib = new THREE.Group();
+  addBlock(catTuxedoBib, 0.22, 0.18, 0.03, 0, -0.01, 0.205, creamMat, false, false);
+  addBlock(catTuxedoBib, 0.22, 0.03, 0.34, 0, -0.118, -0.01, creamMat, false, false);
+  catTuxedoBib.visible = false;
+  catBodyGroup.add(catTuxedoBib);
+
+  // Crisp tabby back & flank stripes (matching reference cats!)
+  const catTabbyBodyGroup = new THREE.Group();
+  addBlock(catTabbyBodyGroup, 0.372, 0.12, 0.042, 0, 0.065, 0.07, coatDarkMat, false, false);
+  addBlock(catTabbyBodyGroup, 0.372, 0.13, 0.042, 0, 0.06, -0.03, coatDarkMat, false, false);
+  addBlock(catTabbyBodyGroup, 0.372, 0.12, 0.042, 0, 0.065, -0.13, coatDarkMat, false, false);
+  addBlock(catTabbyBodyGroup, 0.055, 0.025, 0.32, 0, 0.12, -0.03, coatDarkMat, false, false);
+  catTabbyBodyGroup.visible = false;
+  catBodyGroup.add(catTabbyBodyGroup);
+
+  // Asymmetric calico / spotted saddle patch (matching bottom-right cat in reference!)
+  const catSpotsBodyGroup = new THREE.Group();
+  addBlock(catSpotsBodyGroup, 0.19, 0.03, 0.22, -0.085, 0.118, -0.06, coatDarkMat, false, false);
+  addBlock(catSpotsBodyGroup, 0.03, 0.17, 0.2, -0.172, 0.045, -0.06, coatDarkMat, false, false);
+  addBlock(catSpotsBodyGroup, 0.11, 0.03, 0.1, 0.09, 0.118, -0.15, coatDarkMat, false, false);
+  catSpotsBodyGroup.visible = false;
+  catBodyGroup.add(catSpotsBodyGroup);
+
+  catBodyGroup.visible = false;
+  bodyGroup.add(catBodyGroup);
+
+  // Collar + tag
   const collarGroup = new THREE.Group();
-  addBlock(collarGroup, 0.52, 0.072, 0.145, 0, 0.11, 0.22, collarMat);
-  addBlock(collarGroup, 0.045, 0.045, 0.035, 0.16, 0.11, 0.288, tagMat, false, false);
-  addBlock(collarGroup, 0.045, 0.045, 0.035, -0.16, 0.11, 0.288, tagMat, false, false);
-  addBlock(collarGroup, 0.055, 0.05, 0.04, 0, 0.075, 0.295, tagMat);
+  const dogCollarBandGroup = new THREE.Group();
+  addBlock(dogCollarBandGroup, 0.52, 0.072, 0.145, 0, 0.11, 0.22, collarMat);
+  addBlock(dogCollarBandGroup, 0.045, 0.045, 0.035, 0.16, 0.11, 0.288, tagMat, false, false);
+  addBlock(dogCollarBandGroup, 0.045, 0.045, 0.035, -0.16, 0.11, 0.288, tagMat, false, false);
+  addBlock(dogCollarBandGroup, 0.055, 0.05, 0.04, 0, 0.075, 0.295, tagMat);
+  collarGroup.add(dogCollarBandGroup);
+
+  // Cat snug neck collar line right behind the head seam (matches reference!)
+  const catCollarBandGroup = new THREE.Group();
+  addBlock(catCollarBandGroup, 0.378, 0.038, 0.065, 0, -0.085, 0.145, collarMat);
+  catCollarBandGroup.visible = false;
+  collarGroup.add(catCollarBandGroup);
 
   const collarTagPivot = new THREE.Group();
   collarTagPivot.position.set(0, 0.068, 0.31);
-  addBlock(collarTagPivot, 0.095, 0.095, 0.06, 0, -0.055, 0.01, tagMat);
-  addBlock(collarTagPivot, 0.038, 0.038, 0.07, 0, -0.055, 0.012, creamMat, false, false);
+  const dogTagMesh = new THREE.Group();
+  addBlock(dogTagMesh, 0.095, 0.095, 0.06, 0, -0.055, 0.01, tagMat);
+  addBlock(dogTagMesh, 0.038, 0.038, 0.07, 0, -0.055, 0.012, creamMat, false, false);
+  collarTagPivot.add(dogTagMesh);
+
+  const catBellMesh = new THREE.Group();
+  addBlock(catBellMesh, 0.052, 0.052, 0.045, 0, -0.025, 0.008, tagMat, false, false);
+  catBellMesh.visible = false;
+  collarTagPivot.add(catBellMesh);
+
   collarGroup.add(collarTagPivot);
   bodyGroup.add(collarGroup);
 
-  // 3. Multi-Segment Tail (supports dog curved/curly/stubby AND cat thin upright tail)
+  // 3. Species-Specific Tails
   const tailBasePivot = new THREE.Group();
   tailBasePivot.position.set(0, 0.11, -0.27);
   bodyGroup.add(tailBasePivot);
-  const tailBaseBlock = addBlock(tailBasePivot, 0.13, 0.15, 0.13, 0, 0.065, -0.03, coatMat);
+
+  const dogTailBase = addBlock(tailBasePivot, 0.13, 0.15, 0.13, 0, 0.065, -0.03, coatMat);
+  const catTailBaseGroup = new THREE.Group();
+  addBlock(catTailBaseGroup, 0.086, 0.17, 0.086, 0, 0.08, -0.015, coatMat);
+  const catTailRingBase = addBlock(
+    catTailBaseGroup,
+    0.092,
+    0.044,
+    0.092,
+    0,
+    0.1,
+    -0.015,
+    coatDarkMat,
+    false,
+    false,
+  );
+  catTailBaseGroup.visible = false;
+  tailBasePivot.add(catTailBaseGroup);
 
   const tailMidPivot = new THREE.Group();
   tailMidPivot.position.set(0, 0.135, -0.04);
   tailMidPivot.rotation.x = 0.28;
   tailBasePivot.add(tailMidPivot);
-  const tailMidBlock = addBlock(tailMidPivot, 0.12, 0.14, 0.12, 0, 0.06, -0.01, coatWarmMat);
+
+  const dogTailMid = addBlock(tailMidPivot, 0.12, 0.14, 0.12, 0, 0.06, -0.01, coatWarmMat);
+  const catTailMidGroup = new THREE.Group();
+  addBlock(catTailMidGroup, 0.082, 0.16, 0.082, 0, 0.075, 0, coatMat);
+  const catTailRingMid = addBlock(
+    catTailMidGroup,
+    0.088,
+    0.044,
+    0.088,
+    0,
+    0.09,
+    0,
+    coatDarkMat,
+    false,
+    false,
+  );
+  catTailMidGroup.visible = false;
+  tailMidPivot.add(catTailMidGroup);
 
   const tailTipPivot = new THREE.Group();
   tailTipPivot.position.set(0, 0.125, 0.01);
   tailTipPivot.rotation.x = 0.34;
   tailMidPivot.add(tailTipPivot);
-  const tailTipBlock = addBlock(tailTipPivot, 0.135, 0.135, 0.135, 0, 0.055, 0.01, creamMat);
 
-  // 4. Layered Expressive Head & Face
+  const dogTailTip = addBlock(tailTipPivot, 0.135, 0.135, 0.135, 0, 0.055, 0.01, creamMat);
+  const catTailTipGroup = new THREE.Group();
+  addBlock(catTailTipGroup, 0.078, 0.115, 0.078, 0, 0.052, 0, coatWarmMat);
+  const catTailRingTip = addBlock(
+    catTailTipGroup,
+    0.082,
+    0.04,
+    0.082,
+    0,
+    0.082,
+    0,
+    coatDarkMat,
+    false,
+    false,
+  );
+  catTailTipGroup.visible = false;
+  tailTipPivot.add(catTailTipGroup);
+
+  // 4. Species-Specific Heads
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.51, 0.25);
   scaleGroup.add(headGroup);
 
-  addBlock(headGroup, 0.52, 0.42, 0.44, 0, 0.19, 0.02, coatMat);
-  addBlock(headGroup, 0.43, 0.065, 0.36, 0, 0.415, 0.02, coatMat);
-  // Subtle crown fur tuft & cheek fluff tufts
-  addBlock(headGroup, 0.12, 0.04, 0.12, 0, 0.455, 0.04, coatWarmMat);
-  addBlock(headGroup, 0.56, 0.18, 0.26, 0, 0.1, 0.08, creamMat);
-  addBlock(headGroup, 0.055, 0.07, 0.12, 0.295, 0.11, 0.1, creamMat);
-  addBlock(headGroup, 0.055, 0.07, 0.12, -0.295, 0.11, 0.1, creamMat);
-  addBlock(headGroup, 0.1, 0.17, 0.045, 0, 0.25, 0.23, creamMat, false, false);
+  // --- DOG HEAD ---
+  const dogHeadGroup = new THREE.Group();
+  addBlock(dogHeadGroup, 0.52, 0.42, 0.44, 0, 0.19, 0.02, coatMat);
+  addBlock(dogHeadGroup, 0.43, 0.065, 0.36, 0, 0.415, 0.02, coatMat);
+  addBlock(dogHeadGroup, 0.12, 0.04, 0.12, 0, 0.455, 0.04, coatWarmMat);
+  addBlock(dogHeadGroup, 0.56, 0.18, 0.26, 0, 0.1, 0.08, creamMat);
+  addBlock(dogHeadGroup, 0.055, 0.07, 0.12, 0.295, 0.11, 0.1, creamMat);
+  addBlock(dogHeadGroup, 0.055, 0.07, 0.12, -0.295, 0.11, 0.1, creamMat);
+  addBlock(dogHeadGroup, 0.1, 0.17, 0.045, 0, 0.25, 0.23, creamMat, false, false);
+  addBlock(dogHeadGroup, 0.28, 0.11, 0.14, 0, 0.11, 0.29, creamMat);
+  addBlock(dogHeadGroup, 0.22, 0.05, 0.11, 0, 0.16, 0.285, creamMat);
+  addBlock(dogHeadGroup, 0.115, 0.075, 0.06, 0, 0.148, 0.375, noseMat, false, false);
+  addBlock(dogHeadGroup, 0.028, 0.024, 0.02, -0.028, 0.168, 0.402, eyeShineMat, false, false);
+  addBlock(dogHeadGroup, 0.02, 0.02, 0.02, 0.095, 0.115, 0.356, coatDarkMat, false, false);
+  addBlock(dogHeadGroup, 0.02, 0.02, 0.02, 0.12, 0.098, 0.348, coatDarkMat, false, false);
+  addBlock(dogHeadGroup, 0.02, 0.02, 0.02, -0.095, 0.115, 0.356, coatDarkMat, false, false);
+  addBlock(dogHeadGroup, 0.02, 0.02, 0.02, -0.12, 0.098, 0.348, coatDarkMat, false, false);
+  addBlock(dogHeadGroup, 0.026, 0.048, 0.03, 0, 0.088, 0.362, darkMat, false, false);
+  addBlock(dogHeadGroup, 0.17, 0.05, 0.08, 0, 0.046, 0.312, darkMat, false, false);
+  addBlock(dogHeadGroup, 0.078, 0.055, 0.03, 0.21, 0.1, 0.242, blushMat, false, false);
+  addBlock(dogHeadGroup, 0.078, 0.055, 0.03, -0.21, 0.1, 0.242, blushMat, false, false);
 
-  // Dog snout + nose + freckles
-  const dogMuzzleGroup = new THREE.Group();
-  addBlock(dogMuzzleGroup, 0.28, 0.11, 0.14, 0, 0.11, 0.29, creamMat);
-  addBlock(dogMuzzleGroup, 0.22, 0.05, 0.11, 0, 0.16, 0.285, creamMat);
-  addBlock(dogMuzzleGroup, 0.115, 0.075, 0.06, 0, 0.148, 0.375, noseMat, false, false);
-  // Nose highlight pixel speck + whisker freckles
-  addBlock(dogMuzzleGroup, 0.028, 0.024, 0.02, -0.028, 0.168, 0.402, eyeShineMat, false, false);
-  addBlock(dogMuzzleGroup, 0.02, 0.02, 0.02, 0.095, 0.115, 0.356, coatDarkMat, false, false);
-  addBlock(dogMuzzleGroup, 0.02, 0.02, 0.02, 0.12, 0.098, 0.348, coatDarkMat, false, false);
-  addBlock(dogMuzzleGroup, 0.02, 0.02, 0.02, -0.095, 0.115, 0.356, coatDarkMat, false, false);
-  addBlock(dogMuzzleGroup, 0.02, 0.02, 0.02, -0.12, 0.098, 0.348, coatDarkMat, false, false);
-  addBlock(dogMuzzleGroup, 0.026, 0.048, 0.03, 0, 0.088, 0.362, darkMat, false, false);
-  addBlock(dogMuzzleGroup, 0.17, 0.05, 0.08, 0, 0.046, 0.312, darkMat, false, false);
-  headGroup.add(dogMuzzleGroup);
-
-  // Cat dainty muzzle, small nose & 3-per-side crisp whiskers
-  const catMuzzleGroup = new THREE.Group();
-  addBlock(catMuzzleGroup, 0.125, 0.075, 0.075, 0.066, 0.11, 0.258, creamMat);
-  addBlock(catMuzzleGroup, 0.125, 0.075, 0.075, -0.066, 0.11, 0.258, creamMat);
-  addBlock(catMuzzleGroup, 0.13, 0.04, 0.05, 0, 0.062, 0.244, creamMat);
-  // Small triangular voxel cat nose
-  addBlock(catMuzzleGroup, 0.068, 0.022, 0.032, 0, 0.16, 0.292, catNoseMat, false, false);
-  addBlock(catMuzzleGroup, 0.044, 0.024, 0.034, 0, 0.142, 0.294, catNoseMat, false, false);
-  addBlock(catMuzzleGroup, 0.018, 0.016, 0.014, -0.016, 0.162, 0.305, eyeShineMat, false, false);
-  // Tiny ':3' cat mouth pixel accents
-  addBlock(catMuzzleGroup, 0.022, 0.034, 0.02, 0, 0.106, 0.292, darkMat, false, false);
-  addBlock(catMuzzleGroup, 0.08, 0.022, 0.024, 0, 0.084, 0.285, darkMat, false, false);
-  // Crisp whiskers (3 each side)
-  for (const side of [1, -1] as const) {
-    const wTop = addBlock(catMuzzleGroup, 0.155, 0.014, 0.014, side * 0.21, 0.144, 0.258, whiskerMat, false, false);
-    wTop.rotation.z = side * 0.16;
-    const wMid = addBlock(catMuzzleGroup, 0.17, 0.014, 0.014, side * 0.22, 0.118, 0.262, whiskerMat, false, false);
-    wMid.rotation.z = 0;
-    const wBot = addBlock(catMuzzleGroup, 0.15, 0.014, 0.014, side * 0.205, 0.092, 0.256, whiskerMat, false, false);
-    wBot.rotation.z = -side * 0.16;
-  }
-  catMuzzleGroup.visible = false;
-  headGroup.add(catMuzzleGroup);
-
-  addBlock(headGroup, 0.078, 0.055, 0.03, 0.21, 0.1, 0.242, blushMat, false, false);
-  addBlock(headGroup, 0.078, 0.055, 0.03, -0.21, 0.1, 0.242, blushMat, false, false);
-
-  // Head spots for Dalmatian coat
   const headSpotsGroup = new THREE.Group();
   addBlock(headSpotsGroup, 0.04, 0.08, 0.1, 0.255, 0.26, 0.05, coatDarkMat, false, false);
   addBlock(headSpotsGroup, 0.09, 0.04, 0.1, -0.1, 0.44, 0.02, coatDarkMat, false, false);
   addBlock(headSpotsGroup, 0.04, 0.055, 0.06, -0.255, 0.19, 0.09, coatDarkMat, false, false);
   addBlock(headSpotsGroup, 0.06, 0.05, 0.04, 0.15, 0.34, 0.225, coatDarkMat, false, false);
   headSpotsGroup.visible = false;
-  headGroup.add(headSpotsGroup);
+  dogHeadGroup.add(headSpotsGroup);
 
+  const makeDogEye = (x: number) => {
+    const eyeGroup = new THREE.Group();
+    eyeGroup.position.set(x, 0.22, 0.242);
+    addBlock(eyeGroup, 0.11, 0.11, 0.025, 0, 0, 0, eyeScleraMat, false, false);
+    addBlock(eyeGroup, 0.085, 0.105, 0.035, 0, 0, 0.004, darkMat, false, false);
+    addBlock(eyeGroup, 0.036, 0.04, 0.04, 0.018, 0.026, 0.008, eyeShineMat, false, false);
+    addBlock(eyeGroup, 0.022, 0.022, 0.04, -0.018, -0.024, 0.008, eyeShineMat, false, false);
+    dogHeadGroup.add(eyeGroup);
+  };
+  makeDogEye(0.14);
+  makeDogEye(-0.14);
+  headGroup.add(dogHeadGroup);
+
+  // --- CAT HEAD (Reference Pixel-Art Cat: boxy wide flat-faced head, sits low on chest!) ---
+  const catHeadGroup = new THREE.Group();
+  catHeadGroup.position.set(0, -0.1, -0.05);
+  // Wide boxy cat head (wider than torso, zero protruding snout!)
+  addBlock(catHeadGroup, 0.48, 0.34, 0.32, 0, 0, 0, coatMat);
+
+  // Tuxedo white chin/cheek highlight
+  const catTuxedoFace = new THREE.Group();
+  addBlock(catTuxedoFace, 0.28, 0.12, 0.025, 0, -0.085, 0.155, creamMat, false, false);
+  catTuxedoFace.visible = false;
+  catHeadGroup.add(catTuxedoFace);
+
+  // Forehead 3 crisp tabby stripes + top-of-head stripe continuation
+  const catHeadTabbyGroup = new THREE.Group();
+  addBlock(catHeadTabbyGroup, 0.032, 0.09, 0.02, 0, 0.115, 0.158, coatDarkMat, false, false);
+  addBlock(catHeadTabbyGroup, 0.032, 0.075, 0.02, 0.065, 0.12, 0.158, coatDarkMat, false, false);
+  addBlock(catHeadTabbyGroup, 0.032, 0.075, 0.02, -0.065, 0.12, 0.158, coatDarkMat, false, false);
+  addBlock(catHeadTabbyGroup, 0.036, 0.02, 0.16, 0, 0.166, 0.06, coatDarkMat, false, false);
+  addBlock(catHeadTabbyGroup, 0.032, 0.02, 0.12, 0.065, 0.166, 0.07, coatDarkMat, false, false);
+  addBlock(catHeadTabbyGroup, 0.032, 0.02, 0.12, -0.065, 0.166, 0.07, coatDarkMat, false, false);
+  // Subtle side cheek stripes
+  addBlock(catHeadTabbyGroup, 0.02, 0.028, 0.08, 0.236, -0.03, 0.04, coatDarkMat, false, false);
+  addBlock(catHeadTabbyGroup, 0.02, 0.028, 0.08, -0.236, -0.03, 0.04, coatDarkMat, false, false);
+  catHeadTabbyGroup.visible = false;
+  catHeadGroup.add(catHeadTabbyGroup);
+
+  // Asymmetric calico / spotted brow patch (matches bottom-right cat in reference!)
+  const catHeadSpotsGroup = new THREE.Group();
+  addBlock(catHeadSpotsGroup, 0.18, 0.13, 0.025, -0.14, 0.105, 0.155, coatDarkMat, false, false);
+  addBlock(catHeadSpotsGroup, 0.19, 0.025, 0.18, -0.14, 0.164, 0.05, coatDarkMat, false, false);
+  addBlock(catHeadSpotsGroup, 0.025, 0.14, 0.18, -0.235, 0.1, 0.05, coatDarkMat, false, false);
+  catHeadSpotsGroup.visible = false;
+  catHeadGroup.add(catHeadSpotsGroup);
+
+  // Flat pixel cat eyes (crisp dark square + single white upper highlight pixel)
+  const makeCatEye = (x: number) => {
+    const eyeGroup = new THREE.Group();
+    eyeGroup.position.set(x, 0.015, 0.158);
+    addBlock(eyeGroup, 0.07, 0.078, 0.022, 0, 0, 0, darkMat, false, false);
+    addBlock(eyeGroup, 0.028, 0.028, 0.026, -0.016, 0.02, 0.002, eyeShineMat, false, false);
+    catHeadGroup.add(eyeGroup);
+  };
+  makeCatEye(0.115);
+  makeCatEye(-0.115);
+
+  // Crisp flat inverted-T nose & mouth (matches reference cats exactly!)
+  addBlock(catHeadGroup, 0.034, 0.05, 0.022, 0, -0.038, 0.158, darkMat, false, false);
+  addBlock(catHeadGroup, 0.092, 0.028, 0.022, 0, -0.06, 0.158, darkMat, false, false);
+
+  // Crisp white pixel whiskers sticking slightly past outer cheeks (2 per side, per reference!)
+  for (const side of [1, -1] as const) {
+    const wTop = addBlock(
+      catHeadGroup,
+      0.155,
+      0.016,
+      0.016,
+      side * 0.245,
+      -0.04,
+      0.145,
+      eyeShineMat,
+      false,
+      false,
+    );
+    wTop.rotation.z = side * 0.1;
+    const wBot = addBlock(
+      catHeadGroup,
+      0.145,
+      0.016,
+      0.016,
+      side * 0.24,
+      -0.07,
+      0.145,
+      eyeShineMat,
+      false,
+      false,
+    );
+    wBot.rotation.z = -side * 0.08;
+  }
+
+  catHeadGroup.visible = false;
+  headGroup.add(catHeadGroup);
+
+  // Jaw & tongue (used by dog vocalizations / panting)
   const jawPivot = new THREE.Group();
   jawPivot.position.set(0, 0.048, 0.23);
   addBlock(jawPivot, 0.25, 0.048, 0.13, 0, -0.017, 0.062, creamMat);
@@ -418,18 +675,7 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
   addBlock(tonguePivot, 0.078, 0.1, 0.035, 0, -0.048, 0.015, tongueMat, false, false);
   jawPivot.add(tonguePivot);
 
-  const makeEye = (x: number) => {
-    const eyeGroup = new THREE.Group();
-    eyeGroup.position.set(x, 0.22, 0.242);
-    addBlock(eyeGroup, 0.11, 0.11, 0.025, 0, 0, 0, eyeScleraMat, false, false);
-    addBlock(eyeGroup, 0.085, 0.105, 0.035, 0, 0, 0.004, darkMat, false, false);
-    addBlock(eyeGroup, 0.036, 0.04, 0.04, 0.018, 0.026, 0.008, eyeShineMat, false, false);
-    addBlock(eyeGroup, 0.022, 0.022, 0.04, -0.018, -0.024, 0.008, eyeShineMat, false, false);
-    headGroup.add(eyeGroup);
-  };
-  makeEye(0.14);
-  makeEye(-0.14);
-
+  // Movable eyelids
   const makeEyelid = (x: number): THREE.Group => {
     const lid = new THREE.Group();
     lid.position.set(x, 0.278, 0.252);
@@ -445,25 +691,25 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
   const leftBrow = addBlock(headGroup, 0.11, 0.038, 0.04, 0.142, 0.315, 0.252, coatDarkMat, false, false);
   const rightBrow = addBlock(headGroup, 0.11, 0.038, 0.04, -0.142, 0.315, 0.252, coatDarkMat, false, false);
 
-  // Swappable 2-Segment Ears (floppy / pointy / long; cats always use pointy ears)
+  // Swappable Ears
+  // Dog: floppy / pointy / long
+  // Cat: straight-up flush corner pixel-triangle ears (outer edge flush with head side walls!)
   const makeEar = (side: 1 | -1) => {
     const basePivot = new THREE.Group();
     basePivot.position.set(side * 0.23, 0.365, 0.01);
     basePivot.rotation.z = -side * 0.24;
-    addBlock(basePivot, 0.125, 0.12, 0.145, side * 0.04, 0.03, 0, coatDarkMat);
+    const dogBaseBlock = addBlock(basePivot, 0.125, 0.12, 0.145, side * 0.04, 0.03, 0, coatDarkMat);
 
     const tipPivot = new THREE.Group();
     tipPivot.position.set(side * 0.075, -0.01, 0.0);
     tipPivot.rotation.z = side * 0.16;
 
-    // 1. Floppy ear tip (default dog)
     const floppyTip = new THREE.Group();
     addBlock(floppyTip, 0.095, 0.19, 0.13, side * 0.02, -0.085, 0.01, coatDarkMat);
     addBlock(floppyTip, 0.072, 0.05, 0.1, side * 0.02, -0.19, 0.01, coatWarmMat);
     addBlock(floppyTip, 0.04, 0.13, 0.08, -side * 0.025, -0.075, 0.02, earInnerMat, false, false);
     tipPivot.add(floppyTip);
 
-    // 2. Pointy upright ear tip (dogs with pointy ears & all cats)
     const pointyTip = new THREE.Group();
     addBlock(pointyTip, 0.11, 0.13, 0.12, 0, 0.08, 0.0, coatDarkMat);
     addBlock(pointyTip, 0.075, 0.1, 0.09, 0, 0.17, 0.0, coatDarkMat);
@@ -472,7 +718,6 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
     pointyTip.visible = false;
     tipPivot.add(pointyTip);
 
-    // 3. Long plush hound ear tip
     const longTip = new THREE.Group();
     addBlock(longTip, 0.115, 0.32, 0.155, side * 0.025, -0.15, 0.01, coatDarkMat);
     addBlock(longTip, 0.095, 0.08, 0.13, side * 0.025, -0.32, 0.01, coatWarmMat);
@@ -481,9 +726,56 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
     longTip.visible = false;
     tipPivot.add(longTip);
 
+    // Reference voxel cat ear: outer face flush with side of head, stepped inward upward!
+    const catTip = new THREE.Group();
+    const catEarLower = addBlock(
+      catTip,
+      0.135,
+      0.06,
+      0.105,
+      -side * 0.0675,
+      0.028,
+      0,
+      coatMat,
+    );
+    const catEarUpper = addBlock(
+      catTip,
+      0.072,
+      0.055,
+      0.095,
+      -side * 0.036,
+      0.082,
+      0,
+      coatMat,
+    );
+    addBlock(
+      catTip,
+      0.058,
+      0.046,
+      0.026,
+      -side * 0.062,
+      0.024,
+      0.044,
+      earInnerMat,
+      false,
+      false,
+    );
+    catTip.visible = false;
+    tipPivot.add(catTip);
+
     basePivot.add(tipPivot);
     headGroup.add(basePivot);
-    return { basePivot, tipPivot, floppyTip, pointyTip, longTip };
+    return {
+      basePivot,
+      tipPivot,
+      dogBaseBlock,
+      floppyTip,
+      pointyTip,
+      longTip,
+      catTip,
+      catEarLower,
+      catEarUpper,
+    };
   };
 
   const leftEar = makeEar(1);
@@ -533,109 +825,143 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
     currentTailStyle = look.tail;
     const isCat = species === 'cat';
 
-    // 1. Coat palette & contrast-aware cat whiskers
-    const cp = COAT_PALETTES[look.coat];
+    // 1. Coat palette & pattern flags (separate cat vs dog palettes)
+    const cp = (isCat ? CAT_COAT_PALETTES : DOG_COAT_PALETTES)[look.coat];
     coatMat.color.set(cp.coat);
     coatDarkMat.color.set(cp.dark);
     coatWarmMat.color.set(cp.warm);
     bellyMat.color.set(cp.belly);
     creamMat.color.set(cp.cream);
     earInnerMat.color.set(cp.earInner);
-    whiskerMat.color.set(cp.lightWhiskers ? '#F2ECE1' : '#352F29');
-    dalmatianSpotsGroup.visible = cp.spots;
-    headSpotsGroup.visible = cp.spots;
 
-    // 2. Species muzzle & sleeker cat torso
-    dogMuzzleGroup.visible = !isCat;
-    catMuzzleGroup.visible = isCat;
-    bodyGroup.scale.set(isCat ? 0.86 : 1.0, isCat ? 0.94 : 1.0, 1.0);
-    jawPivot.position.set(0, 0.048, isCat ? 0.14 : 0.23);
+    // 2. Swap legs, body, head, eyelids, jaw, brows
+    legFL.setSpecies(isCat, cp.tabby);
+    legFR.setSpecies(isCat, cp.tabby);
+    legBL.setSpecies(isCat, cp.tabby);
+    legBR.setSpecies(isCat, cp.tabby);
 
-    // 3. Ear shape (cats always keep pointy ears; dogs use chosen ear style)
-    const effectiveEarStyle: EarStyle = isCat ? 'pointy' : look.ears;
-    currentEarStyle = effectiveEarStyle;
-    const isPointy = effectiveEarStyle === 'pointy';
-    const isFloppy = effectiveEarStyle === 'floppy';
-    const isLong = effectiveEarStyle === 'long';
+    dogBodyGroup.visible = !isCat;
+    catBodyGroup.visible = isCat;
+    dalmatianSpotsGroup.visible = !isCat && cp.spots;
+    catTabbyBodyGroup.visible = isCat && cp.tabby;
+    catSpotsBodyGroup.visible = isCat && cp.spots;
+    catTuxedoBib.visible = false;
 
-    leftEar.floppyTip.visible = isFloppy;
-    rightEar.floppyTip.visible = isFloppy;
-    leftEar.pointyTip.visible = isPointy;
-    rightEar.pointyTip.visible = isPointy;
-    leftEar.longTip.visible = isLong;
-    rightEar.longTip.visible = isLong;
+    dogHeadGroup.visible = !isCat;
+    catHeadGroup.visible = isCat;
+    headSpotsGroup.visible = !isCat && cp.spots;
+    catHeadTabbyGroup.visible = isCat && cp.tabby;
+    catHeadSpotsGroup.visible = isCat && cp.spots;
+    catTuxedoFace.visible = false;
+    jawPivot.visible = !isCat;
+    leftBrow.visible = !isCat;
+    rightBrow.visible = !isCat;
 
-    if (isPointy) {
-      leftEar.basePivot.position.set(0.175, 0.415, 0.0);
-      rightEar.basePivot.position.set(-0.175, 0.415, 0.0);
-      leftEar.tipPivot.position.set(0.025, 0.03, 0.0);
-      rightEar.tipPivot.position.set(-0.025, 0.03, 0.0);
+    if (isCat) {
+      // Align eyelids cleanly over cat eyes at (x=±0.115, y=-0.085, z=0.108) relative to headGroup
+      leftEyelid.position.set(0.115, -0.043, 0.114);
+      rightEyelid.position.set(-0.115, -0.043, 0.114);
+      leftEyelid.scale.x = 0.64;
+      rightEyelid.scale.x = 0.64;
     } else {
-      leftEar.basePivot.position.set(0.23, 0.365, 0.01);
-      rightEar.basePivot.position.set(-0.23, 0.365, 0.01);
-      leftEar.tipPivot.position.set(0.075, -0.01, 0.0);
-      rightEar.tipPivot.position.set(-0.075, -0.01, 0.0);
+      leftEyelid.position.set(0.14, 0.278, 0.252);
+      rightEyelid.position.set(-0.14, 0.278, 0.252);
+      leftEyelid.scale.x = 1;
+      rightEyelid.scale.x = 1;
     }
 
-    // 4. Tail shape (cat: thin upright tail; dog: thicker curved/curly/stubby)
+    // 3. Ears (cats: straight-up flush corner ears, right ear dark-patched on calico/spotted)
+    const effectiveEarStyle: EarStyle = isCat ? 'pointy' : look.ears;
+    currentEarStyle = effectiveEarStyle;
+
+    leftEar.dogBaseBlock.visible = !isCat;
+    rightEar.dogBaseBlock.visible = !isCat;
+    leftEar.catTip.visible = isCat;
+    rightEar.catTip.visible = isCat;
+    rightEar.catEarLower.material = cp.spots ? coatDarkMat : coatMat;
+    rightEar.catEarUpper.material = cp.spots ? coatDarkMat : coatMat;
+
     if (isCat) {
-      tailBasePivot.position.set(0, 0.13, -0.25);
-      tailMidPivot.position.set(0, 0.17, -0.01);
-      tailTipPivot.position.set(0, 0.16, 0.0);
+      leftEar.floppyTip.visible = false;
+      rightEar.floppyTip.visible = false;
+      leftEar.pointyTip.visible = false;
+      rightEar.pointyTip.visible = false;
+      leftEar.longTip.visible = false;
+      rightEar.longTip.visible = false;
+      leftEar.basePivot.position.set(0.24, 0.068, -0.065);
+      rightEar.basePivot.position.set(-0.24, 0.068, -0.065);
+      leftEar.tipPivot.position.set(0, 0, 0);
+      rightEar.tipPivot.position.set(0, 0, 0);
+    } else {
+      const isPointy = effectiveEarStyle === 'pointy';
+      const isFloppy = effectiveEarStyle === 'floppy';
+      const isLong = effectiveEarStyle === 'long';
+      leftEar.floppyTip.visible = isFloppy;
+      rightEar.floppyTip.visible = isFloppy;
+      leftEar.pointyTip.visible = isPointy;
+      rightEar.pointyTip.visible = isPointy;
+      leftEar.longTip.visible = isLong;
+      rightEar.longTip.visible = isLong;
+      if (isPointy) {
+        leftEar.basePivot.position.set(0.175, 0.415, 0.0);
+        rightEar.basePivot.position.set(-0.175, 0.415, 0.0);
+        leftEar.tipPivot.position.set(0.025, 0.03, 0.0);
+        rightEar.tipPivot.position.set(-0.025, 0.03, 0.0);
+      } else {
+        leftEar.basePivot.position.set(0.23, 0.365, 0.01);
+        rightEar.basePivot.position.set(-0.23, 0.365, 0.01);
+        leftEar.tipPivot.position.set(0.075, -0.01, 0.0);
+        rightEar.tipPivot.position.set(-0.075, -0.01, 0.0);
+      }
+    }
+
+    // 4. Tail (thick dog tail vs stepped upright ringed voxel cat tail)
+    dogTailBase.visible = !isCat;
+    dogTailMid.visible = !isCat && look.tail !== 'stubby';
+    dogTailTip.visible = !isCat && look.tail !== 'stubby';
+
+    catTailBaseGroup.visible = isCat;
+    catTailMidGroup.visible = isCat && look.tail !== 'stubby';
+    catTailTipGroup.visible = isCat && look.tail !== 'stubby';
+    const showTailRings = cp.tabby || cp.spots;
+    catTailRingBase.visible = showTailRings;
+    catTailRingMid.visible = showTailRings;
+    catTailRingTip.visible = showTailRings;
+
+    if (isCat) {
+      tailBasePivot.position.set(0, -0.02, -0.22);
+      tailMidPivot.position.set(0, 0.155, -0.015);
+      tailTipPivot.position.set(0, 0.145, 0);
 
       if (look.tail === 'stubby') {
-        tailBaseBlock.scale.set(0.068, 0.16, 0.068);
-        tailBaseBlock.position.set(0, 0.08, -0.01);
-        tailMidPivot.visible = true;
-        tailMidBlock.scale.set(0.062, 0.11, 0.062);
-        tailMidBlock.position.set(0, 0.055, 0);
-        tailMidPivot.rotation.x = 0.08;
-        tailTipPivot.visible = false;
+        catTailBaseGroup.scale.set(1.1, 0.65, 1.1);
+        tailMidPivot.visible = false;
       } else if (look.tail === 'curly') {
-        tailBaseBlock.scale.set(0.068, 0.19, 0.068);
-        tailBaseBlock.position.set(0, 0.09, -0.01);
+        catTailBaseGroup.scale.set(1, 1, 1);
         tailMidPivot.visible = true;
-        tailMidBlock.scale.set(0.062, 0.18, 0.062);
-        tailMidBlock.position.set(0, 0.085, 0);
-        tailMidPivot.rotation.x = 0.18;
-        tailTipPivot.visible = true;
-        tailTipBlock.scale.set(0.058, 0.15, 0.058);
-        tailTipBlock.position.set(0, 0.07, 0);
-        tailTipPivot.rotation.x = 0.65;
+        tailMidPivot.rotation.x = 0.45;
+        tailTipPivot.rotation.x = 0.72;
       } else {
-        // Classic thin upright cat tail with gentle top curve
-        tailBaseBlock.scale.set(0.068, 0.2, 0.068);
-        tailBaseBlock.position.set(0, 0.095, -0.01);
+        catTailBaseGroup.scale.set(1, 1, 1);
         tailMidPivot.visible = true;
-        tailMidBlock.scale.set(0.062, 0.19, 0.062);
-        tailMidBlock.position.set(0, 0.09, 0);
-        tailMidPivot.rotation.x = -0.08;
-        tailTipPivot.visible = true;
-        tailTipBlock.scale.set(0.058, 0.15, 0.058);
-        tailTipBlock.position.set(0, 0.07, 0);
-        tailTipPivot.rotation.x = 0.26;
+        tailMidPivot.rotation.x = -0.14;
+        tailTipPivot.rotation.x = 0.34;
       }
     } else {
       tailBasePivot.position.set(0, 0.11, -0.27);
       tailMidPivot.position.set(0, 0.135, -0.04);
       tailTipPivot.position.set(0, 0.125, 0.01);
-      tailBaseBlock.position.set(0, 0.065, -0.03);
-      tailMidBlock.scale.set(0.12, 0.14, 0.12);
-      tailMidBlock.position.set(0, 0.06, -0.01);
-      tailTipPivot.visible = true;
-      tailTipBlock.scale.set(0.135, 0.135, 0.135);
-      tailTipBlock.position.set(0, 0.055, 0.01);
 
       if (look.tail === 'stubby') {
-        tailBaseBlock.scale.set(0.145, 0.13, 0.145);
+        dogTailBase.scale.set(0.145, 0.13, 0.145);
         tailMidPivot.visible = false;
       } else if (look.tail === 'curly') {
-        tailBaseBlock.scale.set(0.13, 0.15, 0.13);
+        dogTailBase.scale.set(0.13, 0.15, 0.13);
         tailMidPivot.visible = true;
         tailMidPivot.rotation.x = 0.88;
         tailTipPivot.rotation.x = 1.04;
       } else {
-        tailBaseBlock.scale.set(0.13, 0.15, 0.13);
+        dogTailBase.scale.set(0.13, 0.15, 0.13);
         tailMidPivot.visible = true;
         tailMidPivot.rotation.x = 0.28;
         tailTipPivot.rotation.x = 0.34;
@@ -647,13 +973,18 @@ export function buildVoxelPet(tracker: VoxelResourceTracker): VoxelPetRefs {
       collarGroup.visible = false;
     } else {
       collarGroup.visible = true;
+      dogCollarBandGroup.visible = !isCat;
+      catCollarBandGroup.visible = isCat;
+      dogTagMesh.visible = !isCat;
+      catBellMesh.visible = isCat;
+      collarTagPivot.position.set(0, isCat ? -0.105 : 0.068, isCat ? 0.18 : 0.31);
       const col = COLLAR_PALETTES[look.collar];
       collarMat.color.set(col.band);
       tagMat.color.set(col.tag);
     }
 
-    // 6. Overall pet size
-    currentSizeScale = DOG_SIZE_SCALES[look.size];
+    // 6. Overall size
+    currentSizeScale = PET_SIZE_SCALES[look.size];
   };
 
   return {
