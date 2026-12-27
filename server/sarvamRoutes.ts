@@ -1,5 +1,7 @@
-import express, { Request, Response } from 'express';
+import { ConvexHttpClient } from 'convex/browser';
+import express, { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
+import { api } from '../convex/_generated/api.js';
 
 const SARVAM_BASE_URL = 'https://api.sarvam.ai';
 const ALLOWED_LANGUAGE_CODES = new Set([
@@ -18,11 +20,76 @@ const ALLOWED_LANGUAGE_CODES = new Set([
 const ALLOWED_SPEAKERS = new Set(['priya', 'shubh']);
 const MAX_TEXT_LENGTH = 1000;
 const REQUEST_TIMEOUT_MS = 25000;
+const AUTH_TIMEOUT_MS = 10000;
+const MAX_BEARER_TOKEN_LENGTH = 8192;
+
+function getConvexUrl(): string | null {
+  const raw = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    const isHttps = parsed.protocol === 'https:';
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (!isHttps && !isLocalHttp) return null;
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+async function requireHouseAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  const match =
+    typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(\S+)$/i) : null;
+  const token = match?.[1] ?? '';
+  if (!token || token.length > MAX_BEARER_TOKEN_LENGTH) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+
+  const convexUrl = getConvexUrl();
+  if (!convexUrl) {
+    res.status(503).json({ error: 'Convex URL is not configured on the server.' });
+    return;
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const client = new ConvexHttpClient(convexUrl);
+    client.setAuth(token);
+
+    const queryPromise = client.query(api.houses.getMyHouse, {});
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('AUTH_TIMEOUT')), AUTH_TIMEOUT_MS);
+    });
+
+    const house = await Promise.race([queryPromise, timeoutPromise]);
+    if (!house || !house.houseId) {
+      res.status(401).json({ error: 'You must belong to a house to use voice features.' });
+      return;
+    }
+
+    next();
+  } catch {
+    // Do not log auth tokens or raw auth error payloads
+    res.status(401).json({ error: 'Invalid or expired session.' });
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10 MB max audio clip
+    fileSize: 4 * 1024 * 1024, // 4 MB max audio clip
     files: 1,
   },
 });
@@ -64,6 +131,7 @@ async function parseSarvamError(res: globalThis.Response): Promise<string> {
 
 export function createSarvamRouter() {
   const router = express.Router();
+  router.use(requireHouseAuth);
 
   router.post('/translate-and-speak', async (req: Request, res: Response) => {
     try {

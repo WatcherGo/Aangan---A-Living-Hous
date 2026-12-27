@@ -12,6 +12,7 @@ import {
 
 interface ItemStoryPanelProps {
   item: PlacedRoomItem;
+  voiceEnabled?: boolean;
   onClose: () => void;
   onSaveStory: (id: string, story: ItemVoiceStory) => void;
   onDeleteItem: (id: string) => void;
@@ -27,6 +28,7 @@ function resolveDefaultLanguage(languageCode?: string): SarvamLanguageCode {
 
 export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   item,
+  voiceEnabled = true,
   onClose,
   onSaveStory,
   onDeleteItem,
@@ -87,12 +89,14 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   });
 
   const handleRecordClick = () => {
+    if (!voiceEnabled) return;
     stopAudio();
     setErrorMessage(null);
     void toggleRecording();
   };
 
   const handleAudioFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (!voiceEnabled) return;
     const file = event.target.files?.[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
@@ -125,6 +129,7 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   };
 
   const handlePlayClick = async () => {
+    if (!voiceEnabled) return;
     if (playingAudio || loadingAudio) {
       stopAudio();
       return;
@@ -243,78 +248,96 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
         </p>
       ) : null}
 
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <button
-          type="button"
-          onClick={handleRecordClick}
-          disabled={transcribing || uploadingAudio}
-          className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-            recording
-              ? 'bg-[#b93524] text-white'
-              : 'pixel-btn-surface text-[#1d1b18]'
-          }`}
-        >
-          <PixelMicIcon className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {transcribing || uploadingAudio ? 'SAVING...' : recording ? 'STOP' : 'RECORD'}
+      {voiceEnabled ? (
+        <>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={handleRecordClick}
+              disabled={transcribing || uploadingAudio}
+              className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                recording
+                  ? 'bg-[#b93524] text-white'
+                  : 'pixel-btn-surface text-[#1d1b18]'
+              }`}
+            >
+              <PixelMicIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {transcribing || uploadingAudio ? 'SAVING...' : recording ? 'STOP' : 'RECORD'}
+              </span>
+            </button>
+
+            <select
+              aria-label="Playback language"
+              value={targetLanguage}
+              onChange={(event) => {
+                setTargetLanguage(event.target.value as SarvamLanguageCode);
+                setTranslatedText(null);
+              }}
+              disabled={!hasStory || recording || transcribing || uploadingAudio}
+              className="min-h-[32px] flex-1 min-w-[96px] bg-white border-2 border-[#1d1b18] px-1.5 font-pixel-body text-base text-[#1d1b18] disabled:opacity-60"
+            >
+              {SARVAM_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => void handlePlayClick()}
+              disabled={!hasStory || recording || transcribing || uploadingAudio}
+              className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                playingAudio || loadingAudio
+                  ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                  : 'pixel-btn-surface text-[#1d1b18]'
+              }`}
+            >
+              <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {loadingAudio ? 'WAIT...' : playingAudio ? 'STOP' : 'PLAY'}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <input
+              type="file"
+              accept="audio/*"
+              disabled={recording || transcribing || uploadingAudio}
+              onClick={(event) => {
+                event.currentTarget.value = '';
+              }}
+              onChange={(event) => void handleAudioFileSelected(event)}
+              aria-label="Upload audio clip for voice story"
+              className="min-w-0 flex-1 bg-white border border-[#1d1b18] p-0.5 font-pixel-body text-sm text-[#1d1b18] cursor-pointer disabled:opacity-60 file:mr-2 file:min-h-[24px] file:px-1.5 file:border file:border-[#1d1b18] file:bg-[#eae4d3] file:text-[#1d1b18] file:font-pixel-display file:text-[6px] file:uppercase file:cursor-pointer"
+            />
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="min-h-[28px] px-2 flex items-center gap-1 bg-[#b93524] border border-[#1d1b18] text-white font-pixel-display text-[7px] uppercase cursor-pointer shrink-0"
+            >
+              <PixelTrashIcon className="w-3 h-3 shrink-0" />
+              <span>DELETE</span>
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="font-pixel-display text-[7px] text-[#575045] uppercase">
+            Sign up to use voice
           </span>
-        </button>
-
-        <select
-          aria-label="Playback language"
-          value={targetLanguage}
-          onChange={(event) => {
-            setTargetLanguage(event.target.value as SarvamLanguageCode);
-            setTranslatedText(null);
-          }}
-          disabled={!hasStory || recording || transcribing || uploadingAudio}
-          className="min-h-[32px] flex-1 min-w-[96px] bg-white border-2 border-[#1d1b18] px-1.5 font-pixel-body text-base text-[#1d1b18] disabled:opacity-60"
-        >
-          {SARVAM_LANGUAGES.map((lang) => (
-            <option key={lang.code} value={lang.code}>
-              {lang.label}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          onClick={() => void handlePlayClick()}
-          disabled={!hasStory || recording || transcribing || uploadingAudio}
-          className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-            playingAudio || loadingAudio
-              ? 'bg-[#1d1b18] text-[#f6f2e8]'
-              : 'pixel-btn-surface text-[#1d1b18]'
-          }`}
-        >
-          <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {loadingAudio ? 'WAIT...' : playingAudio ? 'STOP' : 'PLAY'}
-          </span>
-        </button>
-      </div>
-
-      <div className="flex items-center justify-between gap-2 pt-0.5">
-        <input
-          type="file"
-          accept="audio/*"
-          disabled={recording || transcribing || uploadingAudio}
-          onClick={(event) => {
-            event.currentTarget.value = '';
-          }}
-          onChange={(event) => void handleAudioFileSelected(event)}
-          aria-label="Upload audio clip for voice story"
-          className="min-w-0 flex-1 bg-white border border-[#1d1b18] p-0.5 font-pixel-body text-sm text-[#1d1b18] cursor-pointer disabled:opacity-60 file:mr-2 file:min-h-[24px] file:px-1.5 file:border file:border-[#1d1b18] file:bg-[#eae4d3] file:text-[#1d1b18] file:font-pixel-display file:text-[6px] file:uppercase file:cursor-pointer"
-        />
-        <button
-          type="button"
-          onClick={handleDelete}
-          className="min-h-[28px] px-2 flex items-center gap-1 bg-[#b93524] border border-[#1d1b18] text-white font-pixel-display text-[7px] uppercase cursor-pointer shrink-0"
-        >
-          <PixelTrashIcon className="w-3 h-3 shrink-0" />
-          <span>DELETE</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={handleDelete}
+            className="min-h-[28px] px-2 flex items-center gap-1 bg-[#b93524] border border-[#1d1b18] text-white font-pixel-display text-[7px] uppercase cursor-pointer shrink-0"
+          >
+            <PixelTrashIcon className="w-3 h-3 shrink-0" />
+            <span>DELETE</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

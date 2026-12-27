@@ -138,7 +138,7 @@ function sanitizeHabitHistory(petId: string, raw: unknown): PetHabitHistory {
 const ENERGY_STYLES: readonly EnergyStyle[] = ['zoomies', 'balanced', 'chill', 'sleepy'];
 const SOCIAL_STYLES: readonly SocialStyle[] = ['bold', 'curious', 'gentle', 'shy'];
 const IDLE_HABITS: readonly IdleHabit[] = ['wander', 'curled_nap', 'window_watch', 'sit_alert'];
-const ANALYSIS_SOURCES: readonly AnalysisSource[] = ['gemini', 'local-motion'];
+const ANALYSIS_SOURCES: readonly AnalysisSource[] = ['local-motion'];
 
 function pickAllowed<T extends string>(val: unknown, list: readonly T[], fallback: T): T {
   return typeof val === 'string' && (list as readonly string[]).includes(val) ? (val as T) : fallback;

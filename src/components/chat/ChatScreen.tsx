@@ -24,6 +24,7 @@ import { ChatThreadList } from './ChatThreadList';
 import { getScopedName } from '../../services/storageScope';
 
 const STORAGE_KEY_BASE = 'aangan_chat_messages_v2';
+const MAX_RECORDING_MS = 25000;
 
 export interface ChatSyncAdapter {
   messages: ChatMessage[];
@@ -98,6 +99,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const maxRecordTimerRef = useRef<number | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
 
   const threadMessages = useMemo(
@@ -133,6 +135,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   useEffect(() => {
     return () => {
+      if (maxRecordTimerRef.current !== null) {
+        window.clearTimeout(maxRecordTimerRef.current);
+        maxRecordTimerRef.current = null;
+      }
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
@@ -212,6 +218,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   const handleSendMessage = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!chatSync) return;
     const trimmed = draftText.trim();
     if (!trimmed || sending) return;
 
@@ -264,10 +271,18 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     }
   };
 
+  const clearMaxRecordTimer = () => {
+    if (maxRecordTimerRef.current !== null) {
+      window.clearTimeout(maxRecordTimerRef.current);
+      maxRecordTimerRef.current = null;
+    }
+  };
+
   const handleToggleRecording = async () => {
-    if (transcribing || sending) return;
+    if (!chatSync || transcribing || sending) return;
 
     if (recording && mediaRecorderRef.current) {
+      clearMaxRecordTimer();
       mediaRecorderRef.current.stop();
       setRecording(false);
       return;
@@ -295,6 +310,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       };
 
       recorder.onstop = async () => {
+        clearMaxRecordTimer();
         for (const track of stream.getTracks()) {
           track.stop();
         }
@@ -322,6 +338,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
       recorder.start();
       setRecording(true);
+      clearMaxRecordTimer();
+      maxRecordTimerRef.current = window.setTimeout(() => {
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+        setRecording(false);
+      }, MAX_RECORDING_MS);
     } catch {
       setErrorMessage('Microphone access was denied.');
     }
@@ -386,18 +409,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <select
-              value={targetLanguage}
-              onChange={(e) => setTargetLanguage(e.target.value as SarvamLanguageCode)}
-              aria-label="Translation and voice language"
-              className="min-h-[40px] max-w-[120px] sm:max-w-none bg-[#ffffff] border-2 border-[#1d1b18] px-2 font-pixel-body text-lg sm:text-xl text-[#1d1b18] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
-            >
-              {SARVAM_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.label}
-                </option>
-              ))}
-            </select>
+            {chatSync ? (
+              <select
+                value={targetLanguage}
+                onChange={(e) => setTargetLanguage(e.target.value as SarvamLanguageCode)}
+                aria-label="Translation and voice language"
+                className="min-h-[40px] max-w-[120px] sm:max-w-none bg-[#ffffff] border-2 border-[#1d1b18] px-2 font-pixel-body text-lg sm:text-xl text-[#1d1b18] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+              >
+                {SARVAM_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+            ) : null}
 
             {!isGroupThread && activeMember ? (
               <button
@@ -466,52 +491,60 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         ) : null}
 
         {/* Composer */}
-        <form
-          onSubmit={handleSendMessage}
-          className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] p-2.5 sm:p-3"
-        >
-          <div className="max-w-2xl mx-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleToggleRecording}
-              disabled={transcribing || sending}
-              aria-label={recording ? 'Stop voice recording' : 'Record voice note'}
-              className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
-                recording ? 'pixel-btn-primary' : 'pixel-btn-surface'
-              }`}
-            >
-              <PixelMicIcon className="w-5 h-5" />
-              {recording ? (
-                <span className="font-pixel-display text-[8px]">STOP</span>
-              ) : null}
-            </button>
+        {chatSync ? (
+          <form
+            onSubmit={handleSendMessage}
+            className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] p-2.5 sm:p-3"
+          >
+            <div className="max-w-2xl mx-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleRecording}
+                disabled={transcribing || sending}
+                aria-label={recording ? 'Stop voice recording' : 'Record voice note'}
+                className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
+                  recording ? 'pixel-btn-primary' : 'pixel-btn-surface'
+                }`}
+              >
+                <PixelMicIcon className="w-5 h-5" />
+                {recording ? (
+                  <span className="font-pixel-display text-[8px]">STOP</span>
+                ) : null}
+              </button>
 
-            <input
-              type="text"
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-              maxLength={1000}
-              disabled={sending || transcribing}
-              placeholder={
-                recording
-                  ? 'Listening... tap stop when done'
-                  : transcribing
-                    ? 'Transcribing voice note...'
-                    : `Message ${threadTitle}...`
-              }
-              className="flex-1 min-w-0 min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
-            />
+              <input
+                type="text"
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                maxLength={1000}
+                disabled={sending || transcribing}
+                placeholder={
+                  recording
+                    ? 'Listening (auto-stops at 25s)...'
+                    : transcribing
+                      ? 'Transcribing voice note...'
+                      : `Message ${threadTitle}...`
+                }
+                className="flex-1 min-w-0 min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
+              />
 
-            <button
-              type="submit"
-              disabled={!draftText.trim() || sending || transcribing || recording}
-              className="pixel-btn-primary min-h-[44px] px-4 flex items-center gap-2 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
-            >
-              <PixelSendIcon className="w-3.5 h-3.5" />
-              <span>{sending ? 'SENDING' : 'SEND'}</span>
-            </button>
+              <button
+                type="submit"
+                disabled={!draftText.trim() || sending || transcribing || recording}
+                className="pixel-btn-primary min-h-[44px] px-4 flex items-center gap-2 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+              >
+                <PixelSendIcon className="w-3.5 h-3.5" />
+                <span>{sending ? 'SENDING' : 'SEND'}</span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] px-3 py-3 text-center">
+            <p className="font-pixel-display text-[9px] text-[#575045] uppercase">
+              Sign up to use voice
+            </p>
           </div>
-        </form>
+        )}
       </section>
     </div>
   );

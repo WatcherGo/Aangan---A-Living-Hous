@@ -3,21 +3,13 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createItemRouter } from './server/itemRoutes.ts';
-import { createPetRouter } from './server/petRoutes.ts';
-import { createSarvamRouter } from './server/sarvamRoutes.ts';
+import app from './server/app.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
-  const app = express();
   const port = Number(process.env.PORT) || 3000;
-
-  app.use(express.json({ limit: '5mb' }));
-  app.use('/api/item', createItemRouter());
-  app.use('/api/pet', createPetRouter());
-  app.use('/api/sarvam', createSarvamRouter());
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

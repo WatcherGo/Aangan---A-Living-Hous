@@ -1,5 +1,5 @@
 import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { useAuthActions } from '@convex-dev/auth/react';
+import { useAuthActions, useAuthToken } from '@convex-dev/auth/react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
 import { Id } from '../convex/_generated/dataModel';
@@ -18,7 +18,7 @@ import {
 import { AskAanganModal } from './components/ask/AskAanganModal';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
-import { translateAndSpeakMessage } from './services/sarvamService';
+import { setSarvamAuthTokenGetter, translateAndSpeakMessage } from './services/sarvamService';
 import { getSavedPets } from './services/storage';
 import {
   deletePlacedItem,
@@ -152,6 +152,7 @@ function HouseWorkspace({
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
   const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
   const isHouseOwner = syncedMemberAdapter ? syncedMemberAdapter.myRole === 'owner' : true;
+  const voiceEnabled = mode === 'account';
 
   const activeClaimedMemberId = syncedMemberAdapter
     ? syncedMemberAdapter.claimedMemberId
@@ -657,7 +658,8 @@ function HouseWorkspace({
             activeRoomId={effectiveRoomId}
             onSelectRoom={handleSelectRoom}
             onOpenSettings={() => setSettingsOpen(true)}
-            onOpenAskAangan={() => setAskAanganOpen(true)}
+            onOpenAskAangan={voiceEnabled ? () => setAskAanganOpen(true) : undefined}
+            voiceEnabled={voiceEnabled}
             onOpenMemberChat={
               activeRoomMember
                 ? () => {
@@ -701,7 +703,7 @@ function HouseWorkspace({
           <>
             <PixelHeader
               title={NAV_TITLES[activeNavTab]}
-              onOpenAskAangan={() => setAskAanganOpen(true)}
+              onOpenAskAangan={voiceEnabled ? () => setAskAanganOpen(true) : undefined}
               onOpenSettings={() => setSettingsOpen(true)}
             />
             <main className="flex-1 min-h-0 flex flex-col">
@@ -759,18 +761,20 @@ function HouseWorkspace({
         onClose={() => setSettingsOpen(false)}
       />
 
-      <AskAanganModal
-        isOpen={askAanganOpen}
-        members={familyMembers}
-        petNames={housePets.map((pet) => pet.name)}
-        onClose={() => setAskAanganOpen(false)}
-        onSendMessage={handleSendAskAanganMessage}
-        onOpenChatTab={(threadId) => {
-          setSelectedMember(null);
-          setChatMemberId(threadId === FAMILY_GROUP_ID ? null : threadId);
-          setActiveNavTab('chat');
-        }}
-      />
+      {voiceEnabled ? (
+        <AskAanganModal
+          isOpen={askAanganOpen}
+          members={familyMembers}
+          petNames={housePets.map((pet) => pet.name)}
+          onClose={() => setAskAanganOpen(false)}
+          onSendMessage={handleSendAskAanganMessage}
+          onOpenChatTab={(threadId) => {
+            setSelectedMember(null);
+            setChatMemberId(threadId === FAMILY_GROUP_ID ? null : threadId);
+            setActiveNavTab('chat');
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -811,6 +815,17 @@ function AccountWorkspace({
   houseInfo,
   onSignOut,
 }: AccountWorkspaceProps) {
+  const authToken = useAuthToken();
+  const authTokenRef = useRef<string | null>(authToken);
+  authTokenRef.current = authToken;
+
+  useEffect(() => {
+    setSarvamAuthTokenGetter(() => authTokenRef.current);
+    return () => {
+      setSarvamAuthTokenGetter(null);
+    };
+  }, []);
+
   const houseState = useQuery(api.members.getHouseState, {});
   const syncedMessages = useQuery(
     api.chat.listMessages,

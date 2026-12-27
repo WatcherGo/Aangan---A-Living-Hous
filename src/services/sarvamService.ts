@@ -1,5 +1,22 @@
 import { FamilyMember, SarvamLanguageCode } from '../types/family';
 
+let authTokenGetter: (() => string | null) | null = null;
+
+export function setSarvamAuthTokenGetter(getter: (() => string | null) | null): void {
+  authTokenGetter = getter;
+}
+
+function getSarvamAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = authTokenGetter?.()?.trim();
+  if (!token) {
+    throw new Error('Sign up to use voice');
+  }
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(extra ?? {}),
+  };
+}
+
 export interface TranslateAndSpeakResult {
   requestId: string;
   sourceLanguageCode: string;
@@ -47,7 +64,7 @@ export async function translateAndSpeakMessage(params: {
 }): Promise<TranslateAndSpeakResult> {
   const response = await fetch('/api/sarvam/translate-and-speak', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getSarvamAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
   });
 
@@ -89,6 +106,7 @@ export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAu
 
   const response = await fetch('/api/sarvam/transcribe', {
     method: 'POST',
+    headers: getSarvamAuthHeaders(),
     body: formData,
   });
 
@@ -130,6 +148,7 @@ export async function dictateAudioClip(
 
   const response = await fetch('/api/sarvam/dictate', {
     method: 'POST',
+    headers: getSarvamAuthHeaders(),
     body: formData,
   });
 
@@ -155,7 +174,7 @@ export async function askAanganPlan(
 ): Promise<AskAanganAction> {
   const response = await fetch('/api/sarvam/ask-aangan', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getSarvamAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       prompt,
       members: members.map((m) => ({

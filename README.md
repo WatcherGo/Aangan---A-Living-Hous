@@ -14,50 +14,52 @@ Families live in different cities and often speak different languages with diffe
 
 ## What you can do today
 
-- **Set up your family:** add up to 4 members with a name, language and a character you build step by step.
-- **Visit rooms:** a shared living room with a pet, plus a room for each member.
-- **Chat across languages:** type or record a message, then read and play it in another Indian language.
-- **Bring real things home:** photograph an item, remove the background in the browser, and place it in a room as a 3D pixel object.
-- **Tell its story:** tap a placed item to record a story and play it in a chosen language.
+- **Set up your family:** create a shared house with Convex sync, claim your character, add family members, and customize avatars.
+- **Visit and move between rooms:** a shared living room with up to 3 pets (dogs and cats), plus a room for each member. Tap the floor to walk or use Go Here to move rooms.
+- **Chat across languages:** type or record a message (up to 25s), then read and play it in another Indian language.
+- **Ask Aangan:** speak or type a request with Sarvam Dictate and `sarvam-105b` to draft a message or suggest call ideas, then confirm before translating and sending.
+- **Bring real things home:** photograph an item, remove the background in the browser, place it in a room, and record a voice story in a chosen language.
 
 ## Built with Sarvam
 
 | Product | Used for | Code |
 | :--- | :--- | :--- |
 | Saaras (`saaras:v4`) | Speech-to-text for voice notes and item stories | `server/sarvamRoutes.ts` |
+| Dictate (`dictate-v1`) | Clean voice input for Ask Aangan with member and pet vocabulary | `server/sarvamRoutes.ts` |
+| `sarvam-105b` | Picks `send_message` or `call_ideas` for Ask Aangan | `server/sarvamRoutes.ts` |
 | Mayura (`mayura:v1`) | Translation into the listener's language | `server/sarvamRoutes.ts` |
 | Bulbul (`bulbul:v3`) | Speaking the translated message | `server/sarvamRoutes.ts` |
 
 Supports 11 language codes, including English, Hindi, Tamil, Telugu, Bengali and Marathi.
 
 ```text
-Voice -> Saaras -> text -> Mayura -> translated text -> Bulbul -> audio
+Voice -> Saaras / Dictate -> text -> sarvam-105b (Ask Aangan) -> confirm -> Mayura -> Bulbul -> audio
 ```
 
 ## How it works
 
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS, Three.js
-- **Backend:** Express server that keeps API keys off the browser
+- **Backend:** Express app (`server/app.ts`) running locally via `server.ts` and on Vercel via `api/index.ts` and `vercel.json`
+- **Sync & auth:** Convex (members, avatars, locations, pets, chat messages and voice audio); local demo mode stays in the browser
 - **Cutouts:** `@imgly/background-removal`, running on the device
-- **Other AI:** Google Gemini, for pet behaviour and item analysis
-- **Storage:** IndexedDB and localStorage in the browser
 
 ## Run it locally
 
 ```bash
 npm install
-cp .env.example .env   # add SARVAM_API_KEY and GEMINI_API_KEY
+cp .env.example .env   # add SARVAM_API_KEY (and optional VITE_CONVEX_URL)
 npm run dev            # http://localhost:3000
 ```
 
 ## Current limits
 
-- Data stays on one device. Family members on other phones do not see it yet.
+- Placed room items and voice stories are stored locally in the browser (IndexedDB).
 - The microphone may be blocked inside embedded previews. Open the app in its own tab.
 - The first background removal downloads a model, so it is slower.
+- Public `/api/sarvam/*` routes need auth or rate limiting before wide sharing.
 
 ## Next
 
-- Shared house across phones
-- Family reminders, spoken by the member's character
-- Call ideas from room activity using Sarvam 105B
+- Protect `/api/sarvam/*` with verified Convex auth tokens or per-IP rate limits
+- Sync placed room items and stories across phones with Convex
+- Family reminders, spoken by each member's character

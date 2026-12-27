@@ -91,6 +91,7 @@ interface SandboxGameScreenProps {
   onSelectRoom?: (roomId: string) => void;
   onOpenSettings?: () => void;
   onOpenAskAangan?: () => void;
+  voiceEnabled?: boolean;
   onOpenMemberChat?: () => void;
   onBackFromPersonalRoom?: () => void;
   placedItems?: PlacedRoomItem[];
@@ -123,6 +124,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onSelectRoom,
   onOpenSettings,
   onOpenAskAangan,
+  voiceEnabled = true,
   onOpenMemberChat,
   onBackFromPersonalRoom,
   placedItems = [],
@@ -570,6 +572,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         ) : selectedItem && onDeletePlacedItem && onSaveItemStory ? (
           <ItemStoryPanel
             item={selectedItem}
+            voiceEnabled={voiceEnabled}
             onClose={() => setSelectedItemId(null)}
             onSaveStory={onSaveItemStory}
             onDeleteItem={(id) => {

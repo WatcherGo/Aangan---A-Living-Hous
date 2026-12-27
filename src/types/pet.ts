@@ -28,7 +28,7 @@ export interface EphemeralVideoClip {
 export type EnergyStyle = 'zoomies' | 'balanced' | 'chill' | 'sleepy';
 export type SocialStyle = 'bold' | 'curious' | 'gentle' | 'shy';
 export type IdleHabit = 'wander' | 'curled_nap' | 'window_watch' | 'sit_alert';
-export type AnalysisSource = 'gemini' | 'local-motion';
+export type AnalysisSource = 'local-motion';
 
 export interface PetAppearanceParams {
   coat: CoatStyle;
