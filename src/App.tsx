@@ -7,8 +7,6 @@ import { AuthScreen } from './components/auth/AuthScreen';
 import { ClaimMemberScreen } from './components/auth/ClaimMemberScreen';
 import { HouseGateScreen } from './components/auth/HouseGateScreen';
 import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
-import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
-import { VideoCaptureScreen } from './components/create/VideoCaptureScreen';
 import { ChatScreen, ChatSyncAdapter } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
 import { PixelBottomNavbar } from './components/layout/PixelBottomNavbar';
@@ -19,7 +17,7 @@ import {
 } from './components/onboarding/OnboardingScreen';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
-import { clearAllPets, getSavedPets, savePet } from './services/storage';
+import { getSavedPets } from './services/storage';
 import {
   deletePlacedItem,
   getPlacedItems,
@@ -42,12 +40,16 @@ import {
   saveHumanAvatar,
 } from './services/humanAvatarsStorage';
 import {
+  deleteLocalHousePet,
+  getLocalHousePets,
+  upsertLocalHousePet,
+} from './services/housePetsStorage';
+import {
   getStoredDemoModeFlag,
   setActiveStorageScope,
   setStoredDemoModeFlag,
 } from './services/storageScope';
 import {
-  DEFAULT_PET_MEMBER,
   FamilyMember,
   HumanAppearanceTraits,
   LIVING_ROOM_ID,
@@ -57,9 +59,7 @@ import {
 import { ChatMessage } from './types/chat';
 import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
-import { EphemeralVideoClip, PetPhoto, PhotoAngle, SavedPet } from './types/pet';
-
-type CreateSubScreen = 'none' | 'upload-photos' | 'capture-video';
+import { HousePet, SavedPet } from './types/pet';
 
 const NAV_TITLES: Record<BottomNavTab, string> = {
   home: 'AANGAN',
@@ -77,12 +77,19 @@ interface MemberSyncAdapter {
   deleteAvatar: (memberId: string) => Promise<void>;
 }
 
+interface PetSyncAdapter {
+  pets: HousePet[];
+  savePet: (pet: HousePet, isNew: boolean) => Promise<HousePet>;
+  deletePet: (petId: string) => Promise<void>;
+}
+
 interface HouseWorkspaceProps {
   mode: 'demo' | 'account';
   hasConvex: boolean;
   houseInfo?: HouseAccountInfo | null;
   syncedMemberAdapter?: MemberSyncAdapter;
   syncedChatAdapter?: ChatSyncAdapter;
+  syncedPetAdapter?: PetSyncAdapter;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
 }
@@ -93,6 +100,7 @@ function HouseWorkspace({
   houseInfo,
   syncedMemberAdapter,
   syncedChatAdapter,
+  syncedPetAdapter,
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
@@ -105,10 +113,12 @@ function HouseWorkspace({
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string>(LIVING_ROOM_ID);
   const [chatMemberId, setChatMemberId] = useState<string | null>(null);
-  const [createScreen, setCreateScreen] = useState<CreateSubScreen>('none');
   const [savedPets, setSavedPets] = useState<SavedPet[]>([]);
   const [localFamilyMembers, setLocalFamilyMembers] = useState<FamilyMember[]>(() =>
     hasCompletedOnboarding() ? [] : SAMPLE_FAMILY_MEMBERS,
+  );
+  const [localHousePets, setLocalHousePets] = useState<HousePet[]>(() =>
+    syncedPetAdapter ? [] : getLocalHousePets(),
   );
   const [placedItems, setPlacedItems] = useState<PlacedRoomItem[]>([]);
   const [localHumanAvatars, setLocalHumanAvatars] = useState<Record<string, HumanAppearanceTraits>>({});
@@ -117,12 +127,7 @@ function HouseWorkspace({
 
   const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
-
-  // Draft multi-angle photos (downscaled <= 384x384 in memory, cleared on save)
-  const [draftPhotos, setDraftPhotos] = useState<Partial<Record<PhotoAngle, PetPhoto>>>({});
-  const [petNameDraft, setPetNameDraft] = useState('');
-  // Ephemeral video clip held strictly in memory (never persisted to storage)
-  const [videoClip, setVideoClip] = useState<EphemeralVideoClip | null>(null);
+  const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
 
   useEffect(() => {
     let mounted = true;
@@ -171,88 +176,18 @@ function HouseWorkspace({
         });
     }
 
+    if (!syncedPetAdapter) {
+      setLocalHousePets(getLocalHousePets());
+    }
+
     return () => {
       mounted = false;
     };
-  }, [isSyncedAccount]);
-
-  useEffect(() => {
-    return () => {
-      if (videoClip?.objectUrl) {
-        URL.revokeObjectURL(videoClip.objectUrl);
-      }
-    };
-  }, [videoClip]);
+  }, [isSyncedAccount, syncedPetAdapter]);
 
   const activePet = savedPets.length > 0 ? savedPets[0] : null;
-  const petMember: FamilyMember = activePet
-    ? { ...DEFAULT_PET_MEMBER, name: activePet.name }
-    : DEFAULT_PET_MEMBER;
-
-  const handleSetPhoto = (angle: PhotoAngle, photo: PetPhoto) => {
-    setDraftPhotos((prev) => ({ ...prev, [angle]: photo }));
-  };
-
-  const handleRemovePhoto = (angle: PhotoAngle) => {
-    setDraftPhotos((prev) => {
-      const next = { ...prev };
-      delete next[angle];
-      return next;
-    });
-  };
-
-  const handleSetVideoClip = (nextClip: EphemeralVideoClip) => {
-    setVideoClip((prev) => {
-      if (prev?.objectUrl) {
-        URL.revokeObjectURL(prev.objectUrl);
-      }
-      return nextClip;
-    });
-  };
-
-  const handleClearVideoClip = () => {
-    setVideoClip((prev) => {
-      if (prev?.objectUrl) {
-        URL.revokeObjectURL(prev.objectUrl);
-      }
-      return null;
-    });
-  };
-
-  const handlePetCreated = async (newPet: SavedPet) => {
-    await savePet(newPet);
-    setSavedPets((prev) => [newPet, ...prev.filter((p) => p.id !== newPet.id)]);
-    setDraftPhotos({});
-    setPetNameDraft('');
-    handleClearVideoClip();
-    setCreateScreen('none');
-    setActiveNavTab('family');
-    setSelectedMember({ ...DEFAULT_PET_MEMBER, name: newPet.name });
-    setActiveRoomId(LIVING_ROOM_ID);
-  };
-
-  const handleClearSavedPets = async () => {
-    await clearAllPets();
-    setSavedPets([]);
-    setSettingsOpen(false);
-  };
-
-  const handleCreateBack = () => {
-    if (createScreen === 'capture-video') {
-      handleClearVideoClip();
-      setCreateScreen('upload-photos');
-      return;
-    }
-    if (createScreen === 'upload-photos') {
-      setCreateScreen('none');
-    }
-  };
 
   const handleSelectNavTab = (tab: BottomNavTab) => {
-    if (createScreen !== 'none') {
-      handleClearVideoClip();
-      setCreateScreen('none');
-    }
     setActiveNavTab(tab);
     setSelectedMember(null);
     setChatMemberId(null);
@@ -270,10 +205,6 @@ function HouseWorkspace({
   ];
 
   const navigateToRoom = (roomId: string) => {
-    if (createScreen !== 'none') {
-      handleClearVideoClip();
-      setCreateScreen('none');
-    }
     setChatMemberId(null);
     setActiveRoomId(roomId);
     if (roomId === LIVING_ROOM_ID) {
@@ -455,6 +386,22 @@ function HouseWorkspace({
     if (activeRoomId === memberId) setActiveRoomId(LIVING_ROOM_ID);
   };
 
+  const handleSaveHousePet = async (pet: HousePet, isNew: boolean) => {
+    if (syncedPetAdapter) {
+      await syncedPetAdapter.savePet(pet, isNew);
+      return;
+    }
+    setLocalHousePets(upsertLocalHousePet(pet));
+  };
+
+  const handleDeleteHousePet = async (petId: string) => {
+    if (syncedPetAdapter) {
+      await syncedPetAdapter.deletePet(petId);
+      return;
+    }
+    setLocalHousePets(deleteLocalHousePet(petId));
+  };
+
   const handleCompleteOnboarding = async (entries: CreatedOnboardingMember[]) => {
     const nextMembers = entries.map((entry) => entry.member);
     let savedMembers = nextMembers;
@@ -507,29 +454,21 @@ function HouseWorkspace({
     if (pendingPlacement && pendingPlacement.roomId !== roomId) {
       setPendingPlacement(null);
     }
-    if (activeNavTab === 'family') {
-      if (roomId === LIVING_ROOM_ID) {
-        setSelectedMember(petMember);
-      } else {
-        const nextMember = familyMembers.find((member) => member.id === roomId) ?? null;
-        setSelectedMember(nextMember);
-      }
+    if (roomId === LIVING_ROOM_ID) {
+      setActiveNavTab('home');
+      setSelectedMember(null);
+    } else if (activeNavTab === 'family') {
+      const nextMember = familyMembers.find((member) => member.id === roomId) ?? null;
+      setSelectedMember(nextMember);
     }
   };
 
-  const orderedPhotos: PetPhoto[] = (['front', 'side', 'back', 'extra'] as PhotoAngle[])
-    .map((angle) => draftPhotos[angle])
-    .filter((photo): photo is PetPhoto => Boolean(photo));
-
   const resolvedSelectedMember = selectedMember
-    ? selectedMember.kind === 'pet'
-      ? petMember
-      : familyMembers.find((member) => member.id === selectedMember.id) ?? null
+    ? familyMembers.find((member) => member.id === selectedMember.id) ?? null
     : null;
 
-  const showHomeRoom = createScreen === 'none' && activeNavTab === 'home';
-  const showFamilyRoom =
-    createScreen === 'none' && activeNavTab === 'family' && resolvedSelectedMember !== null;
+  const showHomeRoom = activeNavTab === 'home';
+  const showFamilyRoom = activeNavTab === 'family' && resolvedSelectedMember !== null;
 
   const activeRoomMember =
     activeRoomId === LIVING_ROOM_ID
@@ -555,46 +494,19 @@ function HouseWorkspace({
     <div className="w-full h-dvh bg-[#eae4d3] flex flex-col overflow-hidden">
       {/* Reserve exact bottom space for fixed pixel navbar so content is never covered */}
       <div className="flex-1 min-h-0 flex flex-col pb-[calc(58px+env(safe-area-inset-bottom))]">
-        {createScreen !== 'none' ? (
-          <>
-            <PixelHeader
-              title={createScreen === 'upload-photos' ? 'CREATE PET' : 'BEHAVIOR CLIP'}
-              onBack={handleCreateBack}
-            />
-            <main className="flex-1 min-h-0 flex flex-col">
-              {createScreen === 'upload-photos' ? (
-                <PhotoUploadScreen
-                  photos={draftPhotos}
-                  onSetPhoto={handleSetPhoto}
-                  onRemovePhoto={handleRemovePhoto}
-                  onNext={() => setCreateScreen('capture-video')}
-                />
-              ) : (
-                <VideoCaptureScreen
-                  photos={orderedPhotos}
-                  videoClip={videoClip}
-                  petNameDraft={petNameDraft}
-                  onChangePetNameDraft={setPetNameDraft}
-                  onSetVideoClip={handleSetVideoClip}
-                  onClearVideoClip={handleClearVideoClip}
-                  onPetCreated={handlePetCreated}
-                />
-              )}
-            </main>
-          </>
-        ) : showHomeRoom || showFamilyRoom ? (
+        {showHomeRoom || showFamilyRoom ? (
           <SandboxGameScreen
             key={effectiveRoomId}
             roomKey={effectiveRoomId}
             isMemberRoom={activeRoomMember !== null}
             roomColorOverrides={activeRoomMember?.roomColors}
             activePet={activePet}
+            petLook={activeRoomMember ? null : (housePets[0]?.look ?? null)}
             roomOwnerName={activeRoomMember ? activeRoomMember.name : 'LIVING ROOM'}
             switcherItems={roomSwitcherItems}
             activeRoomId={effectiveRoomId}
             onSelectRoom={handleSelectRoom}
-            hasBottomNav
-            onOpenSettings={showHomeRoom ? () => setSettingsOpen(true) : undefined}
+            onOpenSettings={() => setSettingsOpen(true)}
             onOpenMemberChat={
               activeRoomMember
                 ? () => {
@@ -605,7 +517,6 @@ function HouseWorkspace({
                 : undefined
             }
             onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
-            onBackToUploadSetup={() => setCreateScreen('upload-photos')}
             placedItems={placedItems.filter((item) => item.roomId === effectiveRoomId)}
             pendingItemName={
               pendingPlacement && pendingPlacement.roomId === effectiveRoomId
@@ -632,7 +543,10 @@ function HouseWorkspace({
           />
         ) : (
           <>
-            <PixelHeader title={NAV_TITLES[activeNavTab]} />
+            <PixelHeader
+              title={NAV_TITLES[activeNavTab]}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
             <main className="flex-1 min-h-0 flex flex-col">
               {activeNavTab === 'chat' ? (
                 <ChatScreen
@@ -648,15 +562,16 @@ function HouseWorkspace({
               ) : activeNavTab === 'family' ? (
                 <FamilyListScreen
                   members={familyMembers}
-                  petMember={petMember}
-                  petSpriteUrl={activePet?.sprite?.spriteDataUrl}
                   onSelectMember={(member) => {
                     setSelectedMember(member);
                     setActiveRoomId(member.kind === 'pet' ? LIVING_ROOM_ID : member.id);
                   }}
                   onSaveMember={handleSaveFamilyMember}
                   onDeleteMember={handleDeleteFamilyMember}
-                  onAddPet={() => setCreateScreen('upload-photos')}
+                  pets={housePets}
+                  onSavePet={handleSaveHousePet}
+                  onDeletePet={handleDeleteHousePet}
+                  onOpenLivingRoom={() => navigateToRoom(LIVING_ROOM_ID)}
                 />
               ) : activeNavTab === 'build' ? (
                 <ItemCaptureScreen
@@ -676,11 +591,9 @@ function HouseWorkspace({
 
       <SettingsModal
         isOpen={settingsOpen}
-        savedPetCount={savedPets.length}
         mode={mode}
         hasConvex={hasConvex}
         houseInfo={houseInfo}
-        onClearSavedPets={handleClearSavedPets}
         onSignOut={onSignOut}
         onExitDemo={onExitDemo}
         onClose={() => setSettingsOpen(false)}
@@ -730,6 +643,10 @@ function AccountWorkspace({
     api.chat.listMessages,
     houseState?.claimedMemberId ? {} : 'skip',
   );
+  const syncedPets = useQuery(
+    api.pets.listPets,
+    houseState?.claimedMemberId ? {} : 'skip',
+  );
   const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
   const claimMember = useMutation(api.members.claimMember);
   const upsertMember = useMutation(api.members.upsertMember);
@@ -738,6 +655,8 @@ function AccountWorkspace({
   const deleteAvatar = useMutation(api.members.deleteAvatar);
   const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
   const sendChatMessage = useMutation(api.chat.sendMessage);
+  const upsertPet = useMutation(api.pets.upsertPet);
+  const deletePet = useMutation(api.pets.deletePet);
 
   const members: FamilyMember[] = useMemo(
     () =>
@@ -836,6 +755,30 @@ function AccountWorkspace({
     [mappedMessages, syncedMessages, generateUploadUrl, sendChatMessage],
   );
 
+  const pets: HousePet[] = useMemo(
+    () =>
+      (syncedPets ?? []).map((pet) => ({
+        id: pet.id,
+        name: pet.name,
+        species: pet.species,
+        look: pet.look,
+      })),
+    [syncedPets],
+  );
+
+  const syncedPetAdapter: PetSyncAdapter = useMemo(
+    () => ({
+      pets,
+      savePet: async (pet) => {
+        return await upsertPet({ pet });
+      },
+      deletePet: async (petId) => {
+        await deletePet({ petId });
+      },
+    }),
+    [pets, upsertPet, deletePet],
+  );
+
   if (houseState === undefined) {
     return <PixelStatusScreen label="LOADING HOUSE STATE..." />;
   }
@@ -894,6 +837,7 @@ function AccountWorkspace({
       }}
       syncedMemberAdapter={syncedAdapter}
       syncedChatAdapter={syncedChatAdapter}
+      syncedPetAdapter={syncedPetAdapter}
       onSignOut={onSignOut}
     />
   );

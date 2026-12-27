@@ -12,6 +12,7 @@ import type * as auth from "../auth.js";
 import type * as chat from "../chat.js";
 import type * as houses from "../houses.js";
 import type * as members from "../members.js";
+import type * as pets from "../pets.js";
 import type * as users from "../users.js";
 
 import type {
@@ -25,6 +26,7 @@ declare const fullApi: ApiFromModules<{
   chat: typeof chat;
   houses: typeof houses;
   members: typeof members;
+  pets: typeof pets;
   users: typeof users;
 }>;
 

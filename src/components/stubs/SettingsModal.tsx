@@ -12,11 +12,9 @@ export interface HouseAccountInfo {
 
 interface SettingsModalProps {
   isOpen: boolean;
-  savedPetCount: number;
   mode: 'demo' | 'account';
   hasConvex: boolean;
   houseInfo?: HouseAccountInfo | null;
-  onClearSavedPets: () => void;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
   onClose: () => void;
@@ -24,11 +22,9 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
-  savedPetCount,
   mode,
   hasConvex,
   houseInfo,
-  onClearSavedPets,
   onSignOut,
   onExitDemo,
   onClose,
@@ -157,22 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        <div className="my-4 bg-[#d4deb3] border-2 border-[#1d1b18] p-3 text-center flex flex-col gap-1">
-          <p className="font-pixel-display text-[10px] text-[#1e2819]">
-            SAVED PETS (INDEXEDDB): {savedPetCount}
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {savedPetCount > 0 ? (
-            <button
-              type="button"
-              onClick={onClearSavedPets}
-              className="pixel-btn-surface w-full min-h-[44px] font-pixel-display text-[10px] cursor-pointer"
-            >
-              CLEAR SAVED PETS
-            </button>
-          ) : null}
+        <div className="mt-4 flex flex-col gap-2">
 
           {mode === 'account' && onSignOut ? (
             <button

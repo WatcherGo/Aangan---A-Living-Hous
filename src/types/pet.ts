@@ -72,3 +72,22 @@ export interface SavedPet {
   createdAtIso: string;
 }
 
+export type PetSpecies = 'dog' | 'cat';
+
+export interface HousePetLook {
+  coat: CoatStyle;
+  ears: EarStyle;
+  tail: TailStyle;
+  collar: CollarStyle;
+  size: DogSizeStyle;
+}
+
+export interface HousePet {
+  id: string;
+  name: string;
+  species: PetSpecies;
+  look: HousePetLook;
+}
+
+export const MAX_HOUSE_PETS = 3;
+

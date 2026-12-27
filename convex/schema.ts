@@ -86,4 +86,32 @@ export default defineSchema({
   })
     .index('by_houseId_createdAt', ['houseId', 'createdAt'])
     .index('by_houseId_threadId_createdAt', ['houseId', 'threadId', 'createdAt']),
+  housePets: defineTable({
+    houseId: v.id('houses'),
+    petId: v.string(),
+    name: v.string(),
+    species: v.union(v.literal('dog'), v.literal('cat')),
+    look: v.object({
+      coat: v.union(
+        v.literal('apricot'),
+        v.literal('cream'),
+        v.literal('cocoa'),
+        v.literal('tuxedo'),
+        v.literal('dalmatian'),
+      ),
+      ears: v.union(v.literal('floppy'), v.literal('pointy'), v.literal('long')),
+      tail: v.union(v.literal('curved'), v.literal('curly'), v.literal('stubby')),
+      collar: v.union(
+        v.literal('red'),
+        v.literal('teal'),
+        v.literal('gold'),
+        v.literal('berry'),
+        v.literal('none'),
+      ),
+      size: v.union(v.literal('small'), v.literal('medium'), v.literal('large')),
+    }),
+    updatedAt: v.number(),
+  })
+    .index('by_houseId', ['houseId'])
+    .index('by_houseId_petId', ['houseId', 'petId']),
 });
