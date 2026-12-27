@@ -1,21 +1,43 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Check, Copy, LogIn, LogOut } from 'lucide-react';
 import { PixelCloseIcon } from '../pixel/PixelIcons';
+
+export interface HouseAccountInfo {
+  name: string;
+  inviteCode: string;
+  role: 'owner' | 'member';
+  username: string | null;
+}
 
 interface SettingsModalProps {
   isOpen: boolean;
   savedPetCount: number;
+  mode: 'demo' | 'account';
+  hasConvex: boolean;
+  houseInfo?: HouseAccountInfo | null;
   onClearSavedPets: () => void;
+  onSignOut?: () => Promise<void> | void;
+  onExitDemo?: () => void;
   onClose: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   savedPetCount,
+  mode,
+  hasConvex,
+  houseInfo,
   onClearSavedPets,
+  onSignOut,
+  onExitDemo,
   onClose,
 }) => {
+  const [copied, setCopied] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
   useEffect(() => {
     if (!isOpen) return;
+    setCopied(false);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -26,6 +48,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
+
+  const handleCopyInvite = async () => {
+    if (!houseInfo?.inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(houseInfo.inviteCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable; code remains visible on screen
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    if (!onSignOut || signingOut) return;
+    setSigningOut(true);
+    try {
+      await onSignOut();
+      onClose();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <div
@@ -56,12 +100,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="my-4 bg-[#d4deb3] border-2 border-[#1d1b18] p-4 text-center flex flex-col gap-2">
+        {mode === 'account' && houseInfo ? (
+          <div className="mt-4 bg-[#eae4d3] border-2 border-[#1d1b18] p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-pixel-display text-[9px] text-[#575045]">HOUSE</span>
+              <span className="font-pixel-body text-xl text-[#1d1b18] truncate">
+                {houseInfo.name}
+              </span>
+            </div>
+            {houseInfo.username ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-pixel-display text-[9px] text-[#575045]">ACCOUNT</span>
+                <span className="font-pixel-body text-xl text-[#1d1b18] truncate">
+                  {houseInfo.username}
+                </span>
+              </div>
+            ) : null}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#d5cdba]">
+              <div>
+                <span className="font-pixel-display text-[9px] text-[#575045] block">
+                  INVITE CODE
+                </span>
+                <span className="font-pixel-display text-xs tracking-widest text-[#1d1b18]">
+                  {houseInfo.inviteCode}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="pixel-btn-surface min-h-[36px] px-2.5 flex items-center gap-1.5 font-pixel-display text-[8px] cursor-pointer"
+              >
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied ? 'COPIED' : 'COPY'}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 bg-[#eae4d3] border-2 border-[#1d1b18] p-3 text-center flex flex-col gap-1">
+            <p className="font-pixel-display text-[9px] text-[#1d1b18]">
+              DEMO MODE (LOCAL ONLY)
+            </p>
+            <p className="font-pixel-body text-lg text-[#575045] leading-tight">
+              {hasConvex
+                ? 'Demo data is separate from signed-in accounts.'
+                : 'Running in local demo mode.'}
+            </p>
+          </div>
+        )}
+
+        <div className="my-4 bg-[#d4deb3] border-2 border-[#1d1b18] p-3 text-center flex flex-col gap-1">
           <p className="font-pixel-display text-[10px] text-[#1e2819]">
             SAVED PETS (INDEXEDDB): {savedPetCount}
-          </p>
-          <p className="font-pixel-body text-xl text-[#1e2819]">
-            Audio and display settings not connected yet.
           </p>
         </div>
 
@@ -70,9 +159,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={onClearSavedPets}
-              className="pixel-btn-primary w-full min-h-[44px] font-pixel-display text-[10px] cursor-pointer"
+              className="pixel-btn-surface w-full min-h-[44px] font-pixel-display text-[10px] cursor-pointer"
             >
               CLEAR SAVED PETS
+            </button>
+          ) : null}
+
+          {mode === 'account' && onSignOut ? (
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={handleSignOutClick}
+              className="pixel-btn-primary w-full min-h-[44px] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{signingOut ? 'SIGNING OUT...' : 'SIGN OUT'}</span>
+            </button>
+          ) : null}
+
+          {mode === 'demo' && hasConvex && onExitDemo ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onExitDemo();
+              }}
+              className="pixel-btn-primary w-full min-h-[44px] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center gap-2"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>SIGN IN / CREATE ACCOUNT</span>
             </button>
           ) : null}
 

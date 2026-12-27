@@ -16,8 +16,9 @@ import {
   SavedPet,
   SocialStyle,
 } from '../types/pet';
+import { getScopedName } from './storageScope';
 
-const DB_NAME = 'pixelpet_db';
+const DB_NAME_BASE = 'pixelpet_db';
 const DB_VERSION = 2;
 const PET_STORE = 'pets';
 const HABIT_STORE = 'habits';
@@ -245,7 +246,7 @@ function openDatabase(): Promise<IDBDatabase> {
       return;
     }
 
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+    const request = window.indexedDB.open(getScopedName(DB_NAME_BASE), DB_VERSION);
 
     request.onupgradeneeded = () => {
       const db = request.result;

@@ -1,3 +1,5 @@
+import { getScopedName } from '../services/storageScope';
+
 export type DeckTabId = 'care' | 'decor' | 'house' | 'look';
 
 export type BedStyle = 'classic' | 'mint' | 'sunny' | 'berry';
@@ -193,7 +195,7 @@ export function voiceSizeToStyle(size: number): VoicePitchStyle {
   return 'medium';
 }
 
-const STORAGE_KEY = 'pixelpet_sandbox_custom_v1';
+const STORAGE_KEY_BASE = 'pixelpet_sandbox_custom_v1';
 
 const isIn = <T extends string>(val: unknown, list: readonly T[]): val is T =>
   typeof val === 'string' && (list as readonly string[]).includes(val);
@@ -201,7 +203,7 @@ const isIn = <T extends string>(val: unknown, list: readonly T[]): val is T =>
 export function loadSavedCustomization(): PetSandboxCustomization {
   if (typeof window === 'undefined') return DEFAULT_CUSTOMIZATION;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(getScopedName(STORAGE_KEY_BASE));
     if (!raw) return DEFAULT_CUSTOMIZATION;
     const parsed = JSON.parse(raw) as Partial<PetSandboxCustomization>;
     const d: Partial<DecorCustomization> = parsed?.decor ?? {};
@@ -244,7 +246,7 @@ export function loadSavedCustomization(): PetSandboxCustomization {
 export function saveCustomization(config: PetSandboxCustomization): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    window.localStorage.setItem(getScopedName(STORAGE_KEY_BASE), JSON.stringify(config));
   } catch {
     // Ignore storage quota or private browsing errors cleanly
   }

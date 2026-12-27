@@ -1,4 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useAuthActions } from '@convex-dev/auth/react';
+import { useConvexAuth, useQuery } from 'convex/react';
+import { api } from '../convex/_generated/api';
+import { AuthScreen } from './components/auth/AuthScreen';
+import { HouseGateScreen } from './components/auth/HouseGateScreen';
 import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { PhotoUploadScreen } from './components/create/PhotoUploadScreen';
 import { VideoCaptureScreen } from './components/create/VideoCaptureScreen';
@@ -11,7 +16,7 @@ import {
   OnboardingScreen,
 } from './components/onboarding/OnboardingScreen';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
-import { SettingsModal } from './components/stubs/SettingsModal';
+import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
 import { clearAllPets, getSavedPets, savePet } from './services/storage';
 import {
   deletePlacedItem,
@@ -35,6 +40,11 @@ import {
   saveHumanAvatar,
 } from './services/humanAvatarsStorage';
 import {
+  getStoredDemoModeFlag,
+  setActiveStorageScope,
+  setStoredDemoModeFlag,
+} from './services/storageScope';
+import {
   DEFAULT_PET_MEMBER,
   FamilyMember,
   HumanAppearanceTraits,
@@ -54,7 +64,21 @@ const NAV_TITLES: Record<BottomNavTab, string> = {
   family: 'FAMILY',
 };
 
-export default function App() {
+interface HouseWorkspaceProps {
+  mode: 'demo' | 'account';
+  hasConvex: boolean;
+  houseInfo?: HouseAccountInfo | null;
+  onSignOut?: () => Promise<void> | void;
+  onExitDemo?: () => void;
+}
+
+function HouseWorkspace({
+  mode,
+  hasConvex,
+  houseInfo,
+  onSignOut,
+  onExitDemo,
+}: HouseWorkspaceProps) {
   const [onboardingDone, setOnboardingDone] = useState<boolean>(() => hasCompletedOnboarding());
   const [membersHydrated, setMembersHydrated] = useState<boolean>(false);
   const [activeNavTab, setActiveNavTab] = useState<BottomNavTab>('home');
@@ -595,9 +619,101 @@ export default function App() {
       <SettingsModal
         isOpen={settingsOpen}
         savedPetCount={savedPets.length}
+        mode={mode}
+        hasConvex={hasConvex}
+        houseInfo={houseInfo}
         onClearSavedPets={handleClearSavedPets}
+        onSignOut={onSignOut}
+        onExitDemo={onExitDemo}
         onClose={() => setSettingsOpen(false)}
       />
     </div>
   );
+}
+
+function PixelStatusScreen({ label }: { label: string }) {
+  return (
+    <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4">
+      <div className="bg-[#f6f2e8] pixel-box px-6 py-5 text-center">
+        <p className="font-pixel-display text-[10px] text-[#1d1b18]">{label}</p>
+      </div>
+    </div>
+  );
+}
+
+function ConvexGate() {
+  const { isLoading, isAuthenticated } = useConvexAuth();
+  const { signOut } = useAuthActions();
+  const [demoMode, setDemoMode] = useState<boolean>(() => getStoredDemoModeFlag());
+  const myHouse = useQuery(api.houses.getMyHouse, isAuthenticated ? {} : 'skip');
+
+  const handleEnterDemo = () => {
+    setStoredDemoModeFlag(true);
+    setDemoMode(true);
+  };
+
+  const handleExitDemo = () => {
+    setStoredDemoModeFlag(false);
+    setDemoMode(false);
+  };
+
+  const handleSignOut = async () => {
+    setStoredDemoModeFlag(false);
+    setDemoMode(false);
+    await signOut();
+  };
+
+  if (demoMode) {
+    setActiveStorageScope('demo');
+    return (
+      <HouseWorkspace
+        key="demo"
+        mode="demo"
+        hasConvex={true}
+        onExitDemo={handleExitDemo}
+      />
+    );
+  }
+
+  if (isLoading) {
+    return <PixelStatusScreen label="CHECKING SESSION..." />;
+  }
+
+  if (!isAuthenticated) {
+    return <AuthScreen onTryDemo={handleEnterDemo} />;
+  }
+
+  if (myHouse === undefined) {
+    return <PixelStatusScreen label="LOADING YOUR HOUSE..." />;
+  }
+
+  if (myHouse === null) {
+    return <HouseGateScreen onSignOut={handleSignOut} onTryDemo={handleEnterDemo} />;
+  }
+
+  const accountScope = `house_${myHouse.houseId}`;
+  setActiveStorageScope(accountScope);
+  return (
+    <HouseWorkspace
+      key={accountScope}
+      mode="account"
+      hasConvex={true}
+      houseInfo={{
+        name: myHouse.name,
+        inviteCode: myHouse.inviteCode,
+        role: myHouse.role,
+        username: myHouse.username,
+      }}
+      onSignOut={handleSignOut}
+    />
+  );
+}
+
+export default function App({ hasConvex }: { hasConvex: boolean }) {
+  if (!hasConvex) {
+    setActiveStorageScope('demo');
+    return <HouseWorkspace key="demo" mode="demo" hasConvex={false} />;
+  }
+
+  return <ConvexGate />;
 }

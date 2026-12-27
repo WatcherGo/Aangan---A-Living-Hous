@@ -18,8 +18,9 @@ import {
   SKIN_TONES,
   WOMAN_OUTFIT_STYLES,
 } from '../types/family';
+import { getScopedName } from './storageScope';
 
-const DB_NAME = 'aangan_humans_db';
+const DB_NAME_BASE = 'aangan_humans_db';
 const DB_VERSION = 2;
 const STORE_NAME = 'avatars';
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
@@ -120,7 +121,7 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB is not supported in this browser.'));
       return;
     }
-    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+    const req = window.indexedDB.open(getScopedName(DB_NAME_BASE), DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {

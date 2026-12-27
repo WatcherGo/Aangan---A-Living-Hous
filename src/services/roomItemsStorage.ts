@@ -6,8 +6,9 @@ import {
   VoxelModelPart,
 } from '../types/itemCapture';
 import { sanitizeModelParts } from './itemService';
+import { getScopedName } from './storageScope';
 
-const DB_NAME = 'aangan_items_db';
+const DB_NAME_BASE = 'aangan_items_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'placed_items';
 
@@ -76,7 +77,7 @@ function openItemsDb(): Promise<IDBDatabase> {
       return;
     }
 
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+    const request = window.indexedDB.open(getScopedName(DB_NAME_BASE), DB_VERSION);
 
     request.onupgradeneeded = () => {
       const db = request.result;

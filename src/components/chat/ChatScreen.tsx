@@ -21,22 +21,9 @@ import {
 } from '../pixel/PixelIcons';
 import { ChatMessageBubble } from './ChatMessageBubble';
 import { ChatThreadList } from './ChatThreadList';
+import { getScopedName } from '../../services/storageScope';
 
-const STORAGE_KEY = 'aangan_chat_messages_v2';
-const LEGACY_STORAGE_KEY = 'aangan_chat_messages_v1';
-
-interface LegacyChatMessage {
-  id: string;
-  memberId?: string;
-  memberName?: string;
-  threadId?: string;
-  recipientLabel?: string;
-  originalText: string;
-  translatedText: string;
-  targetLanguageCode: SarvamLanguageCode;
-  audioBase64: string;
-  createdAtIso: string;
-}
+const STORAGE_KEY_BASE = 'aangan_chat_messages_v2';
 
 interface ChatScreenProps {
   members: FamilyMember[];
@@ -46,27 +33,12 @@ interface ChatScreenProps {
 
 function loadInitialMessages(): ChatMessage[] {
   try {
-    const rawV2 = window.localStorage.getItem(STORAGE_KEY);
+    const rawV2 = window.localStorage.getItem(getScopedName(STORAGE_KEY_BASE));
     if (rawV2) {
       const parsed = JSON.parse(rawV2) as ChatMessage[];
       return Array.isArray(parsed) ? parsed : [];
     }
-
-    const rawLegacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!rawLegacy) return [];
-    const parsedLegacy = JSON.parse(rawLegacy) as LegacyChatMessage[];
-    if (!Array.isArray(parsedLegacy)) return [];
-
-    return parsedLegacy.map((item) => ({
-      id: item.id,
-      threadId: item.threadId || item.memberId || FAMILY_GROUP_ID,
-      recipientLabel: item.recipientLabel || item.memberName || FAMILY_GROUP_NAME,
-      originalText: item.originalText,
-      translatedText: item.translatedText,
-      targetLanguageCode: item.targetLanguageCode,
-      audioBase64: item.audioBase64,
-      createdAtIso: item.createdAtIso,
-    }));
+    return [];
   } catch {
     return [];
   }
@@ -125,7 +97,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-50)));
+      window.localStorage.setItem(
+        getScopedName(STORAGE_KEY_BASE),
+        JSON.stringify(messages.slice(-50)),
+      );
     } catch {
       // Ignore storage quota issues
     }

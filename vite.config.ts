@@ -31,7 +31,15 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'lucide-react',
+        'convex/react',
+        '@convex-dev/auth/react',
+        '@convex-dev/auth/methods/username-password/react',
+      ],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

@@ -9,8 +9,9 @@ import {
   SarvamLanguageCode,
   SKIN_TONES,
 } from '../types/family';
+import { getScopedName } from './storageScope';
 
-const DB_NAME = 'aangan_family_db';
+const DB_NAME_BASE = 'aangan_family_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'members';
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
@@ -199,7 +200,7 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB is not supported in this browser.'));
       return;
     }
-    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+    const req = window.indexedDB.open(getScopedName(DB_NAME_BASE), DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -212,12 +213,15 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-const SEED_FLAG_KEY = 'aangan_family_seeded_v1';
-const ONBOARDING_DONE_KEY = 'aangan_onboarding_done_v1';
+const SEED_FLAG_KEY_BASE = 'aangan_family_seeded_v1';
+const ONBOARDING_DONE_KEY_BASE = 'aangan_onboarding_done_v1';
 
 export function hasCompletedOnboarding(): boolean {
   try {
-    return typeof window !== 'undefined' && window.localStorage.getItem(ONBOARDING_DONE_KEY) === '1';
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(getScopedName(ONBOARDING_DONE_KEY_BASE)) === '1'
+    );
   } catch {
     return false;
   }
@@ -225,7 +229,7 @@ export function hasCompletedOnboarding(): boolean {
 
 export function markOnboardingCompleted(): void {
   try {
-    window.localStorage.setItem(ONBOARDING_DONE_KEY, '1');
+    window.localStorage.setItem(getScopedName(ONBOARDING_DONE_KEY_BASE), '1');
   } catch {
     // Ignore storage errors
   }
@@ -254,7 +258,7 @@ export async function getFamilyMembers(): Promise<FamilyMember[]> {
 
   if (rows.length > 0) {
     try {
-      window.localStorage.setItem(SEED_FLAG_KEY, '1');
+      window.localStorage.setItem(getScopedName(SEED_FLAG_KEY_BASE), '1');
     } catch {
       // Ignore storage errors
     }
@@ -263,7 +267,7 @@ export async function getFamilyMembers(): Promise<FamilyMember[]> {
 
   let alreadySeeded = false;
   try {
-    alreadySeeded = window.localStorage.getItem(SEED_FLAG_KEY) === '1';
+    alreadySeeded = window.localStorage.getItem(getScopedName(SEED_FLAG_KEY_BASE)) === '1';
   } catch {
     alreadySeeded = false;
   }
@@ -298,7 +302,7 @@ export async function replaceAllFamilyMembers(members: FamilyMember[]): Promise<
     };
   });
   try {
-    window.localStorage.setItem(SEED_FLAG_KEY, '1');
+    window.localStorage.setItem(getScopedName(SEED_FLAG_KEY_BASE), '1');
   } catch {
     // Ignore storage errors
   }
