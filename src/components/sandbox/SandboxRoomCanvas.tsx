@@ -71,7 +71,6 @@ interface SandboxRoomCanvasProps {
   selectedMemberId?: string | null;
   onSelectOtherMember?: (memberId: string | null) => void;
   memberWaveEvent?: { memberId: string; nonce: number } | null;
-  memberMenuElementRef?: React.MutableRefObject<HTMLDivElement | null>;
   bubbleElementsRef?: React.MutableRefObject<Map<string, HTMLButtonElement>>;
   pets?: HousePet[];
   selectedPetId?: string | null;
@@ -228,7 +227,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   selectedMemberId = null,
   onSelectOtherMember,
   memberWaveEvent = null,
-  memberMenuElementRef,
   bubbleElementsRef,
   pets = DEFAULT_PETS_LIST,
   selectedPetId = null,
@@ -362,9 +360,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const onSelectOtherMemberRef = useRef(onSelectOtherMember);
   onSelectOtherMemberRef.current = onSelectOtherMember;
-
-  const memberMenuElementRefRef = useRef(memberMenuElementRef);
-  memberMenuElementRefRef.current = memberMenuElementRef;
 
   const bubbleElementsRefRef = useRef(bubbleElementsRef);
   bubbleElementsRefRef.current = bubbleElementsRef;
@@ -1230,6 +1225,10 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         emitStatus('ITEM PLACED');
         return;
       }
+      if (selectedMemberIdRef.current !== null && onSelectOtherMemberRef.current) {
+        onSelectOtherMemberRef.current(null);
+        return;
+      }
       onSelectPetRef.current?.(null);
       if (avatarFocusRef.current) {
         return;
@@ -1541,6 +1540,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         actor.yaw += shortestAngleDiff(actor.yaw, actor.targetYaw) * Math.min(1, dt * 10);
         actor.rig.rootGroup.position.copy(actor.pos);
         actor.rig.rootGroup.rotation.y = actor.yaw;
+        actor.rig.setSelected(selectedMemberIdRef.current === actor.memberId);
         actor.rig.update(elapsed, dt, reducedMotion, actor.isWalking);
       }
 
@@ -1646,33 +1646,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           const clampedY = Math.max(el.offsetHeight + 62, Math.min(viewH - 16, rawY));
           el.style.visibility = 'visible';
           el.style.transform = `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0) translate(-50%, -100%)`;
-        }
-      }
-
-      const menuEl = memberMenuElementRefRef.current?.current;
-      const menuMemberId = selectedMemberIdRef.current;
-      if (menuEl) {
-        const viewW = container.clientWidth;
-        const viewH = container.clientHeight;
-        const actor = menuMemberId ? humanActors.get(menuMemberId) : undefined;
-        if (!actor || !actor.active || !actor.rig.rootGroup.visible || viewW <= 0 || viewH <= 0) {
-          menuEl.style.visibility = 'hidden';
-        } else {
-          const scaleY = actor.rig.rootGroup.scale.y || 1;
-          bubbleProjVec.set(actor.pos.x, actor.pos.y + 1.98 * scaleY, actor.pos.z);
-          bubbleProjVec.project(camera);
-          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
-            menuEl.style.visibility = 'hidden';
-          } else {
-            const rawX = (bubbleProjVec.x * 0.5 + 0.5) * viewW;
-            const rawY = (-bubbleProjVec.y * 0.5 + 0.5) * viewH;
-            const halfW = Math.max(48, menuEl.offsetWidth / 2);
-            const menuH = Math.max(48, menuEl.offsetHeight);
-            const clampedX = Math.max(halfW + 8, Math.min(viewW - halfW - 8, rawX));
-            const clampedY = Math.max(menuH + 56, Math.min(viewH - 12, rawY));
-            menuEl.style.visibility = 'visible';
-            menuEl.style.transform = `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0) translate(-50%, -100%)`;
-          }
         }
       }
 

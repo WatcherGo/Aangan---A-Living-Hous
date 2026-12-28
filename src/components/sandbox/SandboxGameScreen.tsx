@@ -40,7 +40,6 @@ import {
   PixelBackIcon,
   PixelChatNavIcon,
   PixelGearIcon,
-  PixelMicIcon,
   PixelResetViewIcon,
 } from '../pixel/PixelIcons';
 import {
@@ -96,7 +95,6 @@ interface SandboxGameScreenProps {
   activeRoomId?: string;
   onSelectRoom?: (roomId: string) => void;
   onOpenSettings?: () => void;
-  onOpenAskAangan?: () => void;
   voiceEnabled?: boolean;
   onOpenMemberChat?: () => void;
   onBackFromPersonalRoom?: () => void;
@@ -141,7 +139,6 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   activeRoomId,
   onSelectRoom,
   onOpenSettings,
-  onOpenAskAangan,
   voiceEnabled = true,
   onOpenMemberChat,
   onBackFromPersonalRoom,
@@ -188,7 +185,6 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [selectedMenuMemberId, setSelectedMenuMemberId] = useState<string | null>(null);
   const [memberWaveEvent, setMemberWaveEvent] = useState<{ memberId: string; nonce: number } | null>(null);
   const memberWaveNonceRef = useRef(0);
-  const memberMenuElementRef = useRef<HTMLDivElement | null>(null);
   const [giftNotice, setGiftNotice] = useState<string | null>(null);
   const giftNoticeTimerRef = useRef<number | null>(null);
   const bubbleElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -484,7 +480,6 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             setSelectedMenuMemberId(memberId);
           }}
           memberWaveEvent={memberWaveEvent}
-          memberMenuElementRef={memberMenuElementRef}
           pets={isMemberRoom ? undefined : livingRoomPets}
           selectedPetId={isMemberRoom ? null : selectedPetId}
           petActionEvent={isMemberRoom ? null : petActionEvent}
@@ -536,46 +531,6 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           bubbleElementsRef={bubbleElementsRef}
           onDismissBubble={onDismissBubble ?? (() => {})}
         />
-
-        {selectedMenuMember && onSendGift ? (
-          <MemberActionMenu
-            member={selectedMenuMember}
-            isDemo={isDemo}
-            canEditPhone={
-              !isDemo &&
-              Boolean(onSaveMember) &&
-              (isOwner || selectedMenuMember.id === claimedMemberId)
-            }
-            menuElementRef={memberMenuElementRef}
-            onMessage={(member) => {
-              setSelectedMenuMemberId(null);
-              if (onOpenChatForMember) {
-                onOpenChatForMember(member.id);
-              } else {
-                onOpenMemberChat?.();
-              }
-            }}
-            onAddNumber={(member) => {
-              setSelectedMenuMemberId(null);
-              if (!isDemo && onSaveMember) {
-                setPhoneEditMember(member);
-              }
-            }}
-            onSendGift={async (member, giftType, note) => {
-              await onSendGift(member, giftType, note);
-              showGiftNotice(`Sent ${giftType} to ${member.name}`);
-            }}
-            onWave={(member) => {
-              setSelectedMenuMemberId(null);
-              memberWaveNonceRef.current += 1;
-              setMemberWaveEvent({
-                memberId: member.id,
-                nonce: memberWaveNonceRef.current,
-              });
-            }}
-            onClose={() => setSelectedMenuMemberId(null)}
-          />
-        ) : null}
 
         {giftNotice ? (
           <div
@@ -677,19 +632,6 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           </div>
         </header>
 
-        {onOpenAskAangan && !pendingItemName && !avatarPanelOpen ? (
-          <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] left-3 z-20">
-            <button
-              type="button"
-              onClick={onOpenAskAangan}
-              className="pixel-btn-primary min-h-[36px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] whitespace-nowrap"
-            >
-              <PixelMicIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>ASK AANGAN</span>
-            </button>
-          </div>
-        ) : null}
-
         {canGoHere || (zoomFocusLabel && !pendingItemName && !avatarPanelOpen) ? (
           <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-3 z-20 flex flex-col items-end gap-1.5">
             {canGoHere ? (
@@ -769,6 +711,43 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               onDeletePlacedItem(id);
               setSelectedItemId(null);
             }}
+          />
+        ) : selectedMenuMember && onSendGift ? (
+          <MemberActionMenu
+            member={selectedMenuMember}
+            isDemo={isDemo}
+            canEditPhone={
+              !isDemo &&
+              Boolean(onSaveMember) &&
+              (isOwner || selectedMenuMember.id === claimedMemberId)
+            }
+            onMessage={(member) => {
+              setSelectedMenuMemberId(null);
+              if (onOpenChatForMember) {
+                onOpenChatForMember(member.id);
+              } else {
+                onOpenMemberChat?.();
+              }
+            }}
+            onAddNumber={(member) => {
+              setSelectedMenuMemberId(null);
+              if (!isDemo && onSaveMember) {
+                setPhoneEditMember(member);
+              }
+            }}
+            onSendGift={async (member, giftType, note) => {
+              await onSendGift(member, giftType, note);
+              showGiftNotice(`Sent ${giftType} to ${member.name}`);
+            }}
+            onWave={(member) => {
+              setSelectedMenuMemberId(null);
+              memberWaveNonceRef.current += 1;
+              setMemberWaveEvent({
+                memberId: member.id,
+                nonce: memberWaveNonceRef.current,
+              });
+            }}
+            onClose={() => setSelectedMenuMemberId(null)}
           />
         ) : selectedPet && !isMemberRoom ? (
           <div

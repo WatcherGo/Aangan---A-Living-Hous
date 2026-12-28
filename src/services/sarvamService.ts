@@ -38,9 +38,12 @@ export interface DictateAudioResult {
   languageCode: string;
 }
 
+export type TalkOpenScreenTarget = 'home' | 'chat' | 'build' | 'family' | 'phone' | 'room';
+
 export type AskAanganAction =
   | {
       action: 'send_message';
+      recipientUnclear: false;
       threadId: string;
       recipientLabel: string;
       messageText: string;
@@ -48,13 +51,40 @@ export type AskAanganAction =
       speaker: 'priya' | 'shubh';
     }
   | {
-      action: 'call_ideas';
+      action: 'send_message';
+      recipientUnclear: true;
+      requestedName?: string;
+      messageText: string;
+      explicitLanguageCode?: SarvamLanguageCode;
+    }
+  | {
+      action: 'schedule_reminder';
+      reminderText: string;
+      remindAtIso?: string;
+      timeUnclear: boolean;
+    }
+  | {
+      action: 'call';
+      recipientUnclear: false;
       memberId: string;
       recipientLabel: string;
-      targetLanguageCode: SarvamLanguageCode;
-      speaker: 'priya' | 'shubh';
-      topicSummary: string;
-      ideas: string[];
+    }
+  | {
+      action: 'call';
+      recipientUnclear: true;
+      requestedName?: string;
+    }
+  | {
+      action: 'open_screen';
+      screen: TalkOpenScreenTarget;
+      recipientUnclear: boolean;
+      memberId?: string;
+      label?: string;
+      requestedName?: string;
+    }
+  | {
+      action: 'unknown';
+      reply: string;
     };
 
 export async function translateAndSpeakMessage(params: {
@@ -172,11 +202,17 @@ export async function askAanganPlan(
   prompt: string,
   members: FamilyMember[],
 ): Promise<AskAanganAction> {
+  const timeZone =
+    typeof Intl !== 'undefined'
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      : 'UTC';
   const response = await fetch('/api/sarvam/ask-aangan', {
     method: 'POST',
     headers: getSarvamAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       prompt,
+      nowIso: new Date().toISOString(),
+      timeZone,
       members: members.map((m) => ({
         id: m.id,
         name: m.name,
@@ -192,16 +228,38 @@ export async function askAanganPlan(
   };
 
   if (!response.ok || !payload.action) {
-    throw new Error(payload.error || 'Could not process Ask Aangan request.');
+    throw new Error(payload.error || 'Could not process Talk request.');
   }
 
-  if (payload.action === 'send_message' && payload.messageText && payload.threadId) {
+  if (payload.action === 'send_message' && typeof payload.messageText === 'string') {
+    if (payload.recipientUnclear === true) {
+      return payload as AskAanganAction;
+    }
+    if (payload.recipientUnclear === false && payload.threadId) {
+      return payload as AskAanganAction;
+    }
+  }
+
+  if (payload.action === 'schedule_reminder' && typeof payload.reminderText === 'string') {
     return payload as AskAanganAction;
   }
 
-  if (payload.action === 'call_ideas' && Array.isArray(payload.ideas) && payload.ideas.length > 0) {
+  if (payload.action === 'call') {
+    if (payload.recipientUnclear === true) {
+      return payload as AskAanganAction;
+    }
+    if (payload.recipientUnclear === false && payload.memberId) {
+      return payload as AskAanganAction;
+    }
+  }
+
+  if (payload.action === 'open_screen' && typeof payload.screen === 'string') {
     return payload as AskAanganAction;
   }
 
-  throw new Error('Ask Aangan returned an incomplete action.');
+  if (payload.action === 'unknown' && typeof payload.reply === 'string') {
+    return payload as AskAanganAction;
+  }
+
+  throw new Error('Talk returned an incomplete action.');
 }

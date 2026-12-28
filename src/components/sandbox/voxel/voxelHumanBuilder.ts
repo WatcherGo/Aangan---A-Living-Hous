@@ -11,6 +11,7 @@ export interface VoxelHumanRefs {
   rootGroup: THREE.Group;
   hitBox: THREE.Mesh;
   applyTraits: (traits: HumanAppearanceTraits) => void;
+  setSelected: (selected: boolean) => void;
   triggerWave: () => void;
   update: (elapsedSec: number, dt: number, reducedMotion: boolean, isWalking?: boolean) => void;
 }
@@ -218,6 +219,34 @@ export function buildVoxelHuman(
   shadowMesh.rotation.x = -Math.PI / 2;
   shadowMesh.position.y = 0.009;
   rootGroup.add(shadowMesh);
+
+  // Crisp pixel selection ring (matches pet selection ring exactly)
+  const selectionRing = new THREE.Group();
+  const selBarMat = new THREE.MeshBasicMaterial({
+    color: '#F4B41B',
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+  tracker.materials.push(selBarMat);
+  const selEdgeGeo = track(new THREE.PlaneGeometry(0.92, 0.075));
+  const selN = new THREE.Mesh(selEdgeGeo, selBarMat);
+  selN.rotation.x = -Math.PI / 2;
+  selN.position.set(0, 0.015, -0.44);
+  const selS = new THREE.Mesh(selEdgeGeo, selBarMat);
+  selS.rotation.x = -Math.PI / 2;
+  selS.position.set(0, 0.015, 0.44);
+  const selE = new THREE.Mesh(selEdgeGeo, selBarMat);
+  selE.rotation.x = -Math.PI / 2;
+  selE.rotation.z = Math.PI / 2;
+  selE.position.set(0.44, 0.015, 0);
+  const selW = new THREE.Mesh(selEdgeGeo, selBarMat);
+  selW.rotation.x = -Math.PI / 2;
+  selW.rotation.z = Math.PI / 2;
+  selW.position.set(-0.44, 0.015, 0);
+  selectionRing.add(selN, selS, selE, selW);
+  selectionRing.visible = false;
+  rootGroup.add(selectionRing);
 
   // Tap hitbox for wave reaction
   const hitBox = new THREE.Mesh(
@@ -1077,6 +1106,7 @@ export function buildVoxelHuman(
     const hScale = HEIGHT_SCALES[traits.height];
     scaleGroup.scale.setScalar(hScale);
     shadowMesh.scale.setScalar(hScale);
+    selectionRing.scale.setScalar(hScale);
 
     // Gender & Outfit proportions
     const isMan = traits.gender === 'man';
@@ -1251,5 +1281,9 @@ export function buildVoxelHuman(
     }
   };
 
-  return { rootGroup, hitBox, applyTraits, triggerWave, update };
+  const setSelected = (selected: boolean) => {
+    selectionRing.visible = selected;
+  };
+
+  return { rootGroup, hitBox, applyTraits, setSelected, triggerWave, update };
 }

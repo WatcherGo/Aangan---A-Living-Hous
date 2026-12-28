@@ -561,6 +561,15 @@ export function createSarvamRouter() {
         return;
       }
 
+      const rawNowIso = typeof req.body?.nowIso === 'string' ? req.body.nowIso.trim().slice(0, 40) : '';
+      const parsedNowMs = rawNowIso ? Date.parse(rawNowIso) : NaN;
+      const nowIso = Number.isFinite(parsedNowMs)
+        ? new Date(parsedNowMs).toISOString()
+        : new Date().toISOString();
+      const rawTimeZone =
+        typeof req.body?.timeZone === 'string' ? req.body.timeZone.trim().slice(0, 64) : '';
+      const timeZone = /^[A-Za-z0-9_/+.-]{1,64}$/.test(rawTimeZone) ? rawTimeZone : 'UTC';
+
       interface CleanMember {
         id: string;
         name: string;
@@ -586,17 +595,43 @@ export function createSarvamRouter() {
         })
         .filter((m) => Boolean(m.id && m.name));
 
-      const resolveMember = (candidate?: string): CleanMember | null => {
+      type MemberMatchResult =
+        | { status: 'empty' }
+        | { status: 'family-group' }
+        | { status: 'living-room' }
+        | { status: 'member'; member: CleanMember }
+        | { status: 'unclear' };
+
+      const resolveMemberStrict = (candidate?: string): MemberMatchResult => {
         const needle = (candidate || '').trim().toLowerCase();
-        if (!needle || needle === 'family-group' || needle === 'family' || needle === 'all') {
-          return null;
+        if (!needle) {
+          return { status: 'empty' };
         }
-        return (
-          cleanMembers.find((m) => m.id.toLowerCase() === needle) ||
-          cleanMembers.find((m) => m.name.toLowerCase() === needle) ||
-          cleanMembers.find((m) => m.relation.toLowerCase() === needle) ||
-          null
-        );
+        if (
+          needle === 'family-group' ||
+          needle === 'family group' ||
+          needle === 'family' ||
+          needle === 'everyone' ||
+          needle === 'all'
+        ) {
+          return { status: 'family-group' };
+        }
+        if (needle === 'living-room' || needle === 'living room' || needle === 'hall') {
+          return { status: 'living-room' };
+        }
+
+        const byId = cleanMembers.filter((m) => m.id.toLowerCase() === needle);
+        if (byId.length === 1) return { status: 'member', member: byId[0] };
+        if (byId.length > 1) return { status: 'unclear' };
+
+        const byName = cleanMembers.filter((m) => m.name.toLowerCase() === needle);
+        if (byName.length === 1) return { status: 'member', member: byName[0] };
+        if (byName.length > 1) return { status: 'unclear' };
+
+        const byRelation = cleanMembers.filter((m) => m.relation.toLowerCase() === needle);
+        if (byRelation.length === 1) return { status: 'member', member: byRelation[0] };
+
+        return { status: 'unclear' };
       };
 
       const memberDirectory =
@@ -615,14 +650,20 @@ export function createSarvamRouter() {
           function: {
             name: 'send_message',
             description:
-              'Draft a message to send to a family member or the whole Family Group when the user wants to send, tell, text, remind, or wish someone.',
+              'Draft a chat message when the user wants to send, tell, text, ask, or wish a family member or the whole family group right now (not a future timed reminder).',
             parameters: {
               type: 'object',
               properties: {
-                threadId: {
+                recipientScope: {
+                  type: 'string',
+                  enum: ['member', 'family-group', 'unclear'],
+                  description:
+                    'Use "member" only if a specific member above is clearly named, "family-group" only if clearly addressed to the whole family or everyone, and "unclear" if no recipient is mentioned or the name is ambiguous.',
+                },
+                recipientQuery: {
                   type: 'string',
                   description:
-                    'Target recipient ID: "family-group" for everyone, or an exact member id from the family list.',
+                    'Exact member id or name from the family list, "family-group" when whole family, or "" when unclear.',
                 },
                 messageText: {
                   type: 'string',
@@ -632,38 +673,113 @@ export function createSarvamRouter() {
                 targetLanguageCode: {
                   type: 'string',
                   description:
-                    'Optional language code if the user explicitly requested a language (e.g. hi-IN, ta-IN, en-IN). Otherwise use the recipient defaultLanguage.',
+                    'Optional language code if the user explicitly requested a language (e.g. hi-IN, ta-IN, en-IN).',
                 },
               },
-              required: ['threadId', 'messageText'],
+              required: ['recipientScope', 'messageText'],
             },
           },
         },
         {
           type: 'function',
           function: {
-            name: 'call_ideas',
+            name: 'schedule_reminder',
             description:
-              'Suggest 2 or 3 warm conversation topics or check-in questions for calling or talking to a family member when the user asks what to talk about or wants ideas.',
+              'Schedule a future reminder in chat when the user asks to remind someone or set a reminder for a future time/date.',
             parameters: {
               type: 'object',
               properties: {
-                memberId: {
+                recipientScope: {
+                  type: 'string',
+                  enum: ['member', 'family-group', 'unclear'],
+                  description:
+                    'Target for the reminder: "member", "family-group", or "unclear" if unspecified.',
+                },
+                recipientQuery: {
+                  type: 'string',
+                  description: 'Exact member id or name, "family-group", or "".',
+                },
+                reminderText: {
+                  type: 'string',
+                  description: 'Short reminder text (e.g. "Take evening medicine").',
+                },
+                remindAtIso: {
                   type: 'string',
                   description:
-                    'Target member id from the family list, or "family-group" if general.',
+                    'ISO-8601 timestamp with timezone offset resolved relative to the current local time and timezone, or "" if time/date is missing or unclear.',
                 },
-                topicSummary: {
+                timeUnclear: {
+                  type: 'boolean',
+                  description: 'True if no clear future date or time was given.',
+                },
+                targetLanguageCode: {
                   type: 'string',
-                  description: 'One short line summarizing the call or check-in context.',
-                },
-                ideas: {
-                  type: 'array',
-                  items: { type: 'string' },
-                  description: '2 or 3 short, warm talking points or questions to ask.',
+                  description: 'Optional explicit language code.',
                 },
               },
-              required: ['memberId', 'topicSummary', 'ideas'],
+              required: ['reminderText', 'timeUnclear'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'call',
+            description:
+              'Start a phone call when the user asks to call, phone, dial, or ring a family member.',
+            parameters: {
+              type: 'object',
+              properties: {
+                recipientQuery: {
+                  type: 'string',
+                  description:
+                    'Exact member id or name from the family list, or "" if no person was named or it is unclear.',
+                },
+              },
+              required: ['recipientQuery'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'open_screen',
+            description:
+              'Navigate to a screen or room in the app when the user asks to open/go to Home (Living Room), Chat, Build (Item Capture), Family list, Phonebook, or a member room.',
+            parameters: {
+              type: 'object',
+              properties: {
+                screen: {
+                  type: 'string',
+                  enum: ['home', 'chat', 'build', 'family', 'phone', 'room'],
+                  description: 'Target screen in the app.',
+                },
+                memberQuery: {
+                  type: 'string',
+                  description:
+                    'Optional exact member id or name if opening a specific person room or chat, "family-group" for group chat, or "" if unspecified.',
+                },
+              },
+              required: ['screen'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'unknown',
+            description:
+              'Use when the request is unclear, unrelated, or cannot be mapped to send_message, schedule_reminder, call, or open_screen.',
+            parameters: {
+              type: 'object',
+              properties: {
+                reply: {
+                  type: 'string',
+                  description:
+                    'One short friendly sentence explaining what you can help with (send a message, call someone, or open a room/screen).',
+                },
+              },
+              required: ['reply'],
             },
           },
         },
@@ -671,11 +787,14 @@ export function createSarvamRouter() {
 
       const systemPrompt = [
         'You are Aangan, a warm family assistant inside a shared home app.',
-        'Read the user request and call exactly ONE tool: send_message or call_ideas.',
+        `Current UTC time: ${nowIso}. User timezone: ${timeZone}.`,
+        'Read the user request and call exactly ONE tool: send_message, schedule_reminder, call, open_screen, or unknown.',
         'Family members in this house:',
         memberDirectory,
-        'Rules:',
-        '- Match threadId / memberId strictly from the IDs above, or use "family-group" if addressed to the whole family or unclear.',
+        'Strict Rules:',
+        '- NEVER guess a family member or fallback to "family-group" when the recipient is omitted or ambiguous.',
+        '- Only use recipientScope="family-group" when the user explicitly addresses everyone, the family, or family group.',
+        '- If a recipient name/relation does not clearly match a member above or is omitted, set recipientScope="unclear" and recipientQuery="" (or keep the spoken name in recipientQuery for calls/rooms).',
         '- Supported language codes: en-IN, hi-IN, bn-IN, ta-IN, te-IN, kn-IN, ml-IN, mr-IN, gu-IN, pa-IN, od-IN.',
         '- Keep output concise, practical, and friendly. Never invent member IDs.',
       ].join('\n');
@@ -723,9 +842,17 @@ export function createSarvamRouter() {
 
       const toolCall = chatJson.choices?.[0]?.message?.tool_calls?.[0]?.function;
       const toolName = toolCall?.name?.trim();
-      if (!toolName || (toolName !== 'send_message' && toolName !== 'call_ideas')) {
-        res.status(502).json({
-          error: 'Could not determine whether to send a message or suggest call ideas. Please try rephrasing.',
+      const allowedTools = new Set([
+        'send_message',
+        'schedule_reminder',
+        'call',
+        'open_screen',
+        'unknown',
+      ]);
+      if (!toolName || !allowedTools.has(toolName)) {
+        res.json({
+          action: 'unknown',
+          reply: 'I can help send a message, place a call, or open a room. Please try again.',
         });
         return;
       }
@@ -743,10 +870,10 @@ export function createSarvamRouter() {
       }
 
       if (toolName === 'send_message') {
-        const rawTarget = typeof parsedArgs.threadId === 'string' ? parsedArgs.threadId : '';
-        const matched = resolveMember(rawTarget);
-        const threadId = matched ? matched.id : 'family-group';
-        const recipientLabel = matched ? matched.name : 'Family Group';
+        const scope =
+          typeof parsedArgs.recipientScope === 'string' ? parsedArgs.recipientScope.trim() : '';
+        const rawTarget =
+          typeof parsedArgs.recipientQuery === 'string' ? parsedArgs.recipientQuery.trim() : '';
         const rawMessage =
           typeof parsedArgs.messageText === 'string' ? parsedArgs.messageText.trim() : '';
         const messageText = (rawMessage || prompt).slice(0, maxTextLength);
@@ -754,51 +881,193 @@ export function createSarvamRouter() {
           typeof parsedArgs.targetLanguageCode === 'string'
             ? parsedArgs.targetLanguageCode.trim()
             : '';
-        const targetLanguageCode = ALLOWED_LANGUAGE_CODES.has(rawLang)
-          ? rawLang
-          : matched?.defaultLanguageCode || 'hi-IN';
-        const speaker: 'priya' | 'shubh' = matched ? matched.speaker : 'priya';
+        const explicitLanguageCode = ALLOWED_LANGUAGE_CODES.has(rawLang) ? rawLang : undefined;
+
+        const match = resolveMemberStrict(rawTarget);
+        if (scope === 'member' && match.status === 'member') {
+          res.json({
+            action: 'send_message',
+            recipientUnclear: false,
+            threadId: match.member.id,
+            recipientLabel: match.member.name,
+            messageText,
+            targetLanguageCode: explicitLanguageCode || match.member.defaultLanguageCode,
+            speaker: match.member.speaker,
+          });
+          return;
+        }
+        if (
+          scope === 'family-group' &&
+          (match.status === 'family-group' || match.status === 'empty')
+        ) {
+          res.json({
+            action: 'send_message',
+            recipientUnclear: false,
+            threadId: 'family-group',
+            recipientLabel: 'Family Group',
+            messageText,
+            targetLanguageCode: explicitLanguageCode || 'hi-IN',
+            speaker: 'priya',
+          });
+          return;
+        }
+
+        // Fallback check if tool passed an exact member id/name in recipientQuery while scope differed
+        if (scope !== 'unclear' && match.status === 'member') {
+          res.json({
+            action: 'send_message',
+            recipientUnclear: false,
+            threadId: match.member.id,
+            recipientLabel: match.member.name,
+            messageText,
+            targetLanguageCode: explicitLanguageCode || match.member.defaultLanguageCode,
+            speaker: match.member.speaker,
+          });
+          return;
+        }
 
         res.json({
           action: 'send_message',
-          threadId,
-          recipientLabel,
+          recipientUnclear: true,
+          ...(rawTarget && match.status === 'unclear'
+            ? { requestedName: rawTarget.slice(0, 32) }
+            : {}),
           messageText,
-          targetLanguageCode,
-          speaker,
+          ...(explicitLanguageCode ? { explicitLanguageCode } : {}),
         });
         return;
       }
 
-      const rawMemberTarget = typeof parsedArgs.memberId === 'string' ? parsedArgs.memberId : '';
-      const matched = resolveMember(rawMemberTarget);
-      const memberId = matched ? matched.id : 'family-group';
-      const recipientLabel = matched ? matched.name : 'Family Group';
-      const targetLanguageCode = matched?.defaultLanguageCode || 'hi-IN';
-      const speaker: 'priya' | 'shubh' = matched ? matched.speaker : 'priya';
-      const rawTopic =
-        typeof parsedArgs.topicSummary === 'string' ? parsedArgs.topicSummary.trim() : '';
-      const topicSummary = (rawTopic || `Conversation ideas for ${recipientLabel}`).slice(0, 140);
-      const rawIdeas = Array.isArray(parsedArgs.ideas) ? parsedArgs.ideas : [];
-      const ideas = rawIdeas
-        .filter((item): item is string => typeof item === 'string')
-        .map((item) => item.trim().slice(0, 180))
-        .filter(Boolean)
-        .slice(0, 3);
+      if (toolName === 'schedule_reminder') {
+        const rawReminder =
+          typeof parsedArgs.reminderText === 'string' ? parsedArgs.reminderText.trim() : '';
+        const reminderText = (rawReminder || prompt).slice(0, maxTextLength);
+        const rawRemindAt =
+          typeof parsedArgs.remindAtIso === 'string' ? parsedArgs.remindAtIso.trim().slice(0, 48) : '';
+        const parsedRemindMs = rawRemindAt ? Date.parse(rawRemindAt) : NaN;
+        const remindAtIso = Number.isFinite(parsedRemindMs)
+          ? new Date(parsedRemindMs).toISOString()
+          : undefined;
 
-      if (ideas.length === 0) {
-        res.status(502).json({ error: 'Could not generate conversation ideas. Please try again.' });
+        res.json({
+          action: 'schedule_reminder',
+          reminderText,
+          ...(remindAtIso ? { remindAtIso } : {}),
+          timeUnclear: Boolean(parsedArgs.timeUnclear) || !remindAtIso,
+        });
         return;
       }
 
+      if (toolName === 'call') {
+        const rawTarget =
+          typeof parsedArgs.recipientQuery === 'string' ? parsedArgs.recipientQuery.trim() : '';
+        const match = resolveMemberStrict(rawTarget);
+        if (match.status === 'member') {
+          res.json({
+            action: 'call',
+            recipientUnclear: false,
+            memberId: match.member.id,
+            recipientLabel: match.member.name,
+          });
+          return;
+        }
+        res.json({
+          action: 'call',
+          recipientUnclear: true,
+          ...(rawTarget && match.status === 'unclear'
+            ? { requestedName: rawTarget.slice(0, 32) }
+            : {}),
+        });
+        return;
+      }
+
+      if (toolName === 'open_screen') {
+        const rawScreen = typeof parsedArgs.screen === 'string' ? parsedArgs.screen.trim() : '';
+        const rawMember =
+          typeof parsedArgs.memberQuery === 'string' ? parsedArgs.memberQuery.trim() : '';
+        const validScreens = new Set(['home', 'chat', 'build', 'family', 'phone', 'room']);
+        if (!validScreens.has(rawScreen)) {
+          res.json({
+            action: 'unknown',
+            reply: 'Tell me which screen to open: Home, Chat, Build, Family, Phone, or a member room.',
+          });
+          return;
+        }
+
+        const screen = rawScreen as 'home' | 'chat' | 'build' | 'family' | 'phone' | 'room';
+        const match = resolveMemberStrict(rawMember);
+
+        if (screen === 'room') {
+          if (match.status === 'living-room') {
+            res.json({ action: 'open_screen', screen: 'home', recipientUnclear: false });
+            return;
+          }
+          if (match.status === 'member') {
+            res.json({
+              action: 'open_screen',
+              screen: 'room',
+              memberId: match.member.id,
+              label: match.member.name,
+              recipientUnclear: false,
+            });
+            return;
+          }
+          res.json({
+            action: 'open_screen',
+            screen: 'room',
+            recipientUnclear: true,
+            ...(rawMember && match.status === 'unclear'
+              ? { requestedName: rawMember.slice(0, 32) }
+              : {}),
+          });
+          return;
+        }
+
+        if (screen === 'chat') {
+          if (!rawMember) {
+            res.json({ action: 'open_screen', screen: 'chat', recipientUnclear: false });
+            return;
+          }
+          if (match.status === 'family-group') {
+            res.json({
+              action: 'open_screen',
+              screen: 'chat',
+              memberId: 'family-group',
+              label: 'Family Group',
+              recipientUnclear: false,
+            });
+            return;
+          }
+          if (match.status === 'member') {
+            res.json({
+              action: 'open_screen',
+              screen: 'chat',
+              memberId: match.member.id,
+              label: match.member.name,
+              recipientUnclear: false,
+            });
+            return;
+          }
+          res.json({
+            action: 'open_screen',
+            screen: 'chat',
+            recipientUnclear: true,
+            requestedName: rawMember.slice(0, 32),
+          });
+          return;
+        }
+
+        res.json({ action: 'open_screen', screen, recipientUnclear: false });
+        return;
+      }
+
+      const rawReply = typeof parsedArgs.reply === 'string' ? parsedArgs.reply.trim() : '';
       res.json({
-        action: 'call_ideas',
-        memberId,
-        recipientLabel,
-        targetLanguageCode,
-        speaker,
-        topicSummary,
-        ideas,
+        action: 'unknown',
+        reply: (
+          rawReply ||
+          'Try asking me to message someone, call a family member, or open a room or screen.'
+        ).slice(0, maxTextLength),
       });
     } catch (error) {
       const errObj = error as Error & { statusCode?: number };

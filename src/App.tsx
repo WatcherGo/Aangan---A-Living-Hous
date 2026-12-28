@@ -10,6 +10,7 @@ import { LanguageSelectScreen } from './components/auth/LanguageSelectScreen';
 import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { ChatScreen, ChatSyncAdapter } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
+import { FamilyMemberModal } from './components/family/FamilyMemberModal';
 import { PixelBottomNavbar } from './components/layout/PixelBottomNavbar';
 import { PixelHeader } from './components/layout/PixelHeader';
 import {
@@ -17,11 +18,16 @@ import {
   OnboardingScreen,
 } from './components/onboarding/OnboardingScreen';
 import { AskAanganModal } from './components/ask/AskAanganModal';
+import { RoomPhoneModal } from './components/sandbox/RoomPhoneModal';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { SpeechBubbleItem } from './components/sandbox/RoomSpeechBubbles';
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
 import { I18nKey, useI18n } from './i18n/I18nContext';
-import { setSarvamAuthTokenGetter, translateAndSpeakMessage } from './services/sarvamService';
+import {
+  setSarvamAuthTokenGetter,
+  TalkOpenScreenTarget,
+  translateAndSpeakMessage,
+} from './services/sarvamService';
 import { getSavedPets } from './services/storage';
 import {
   deletePlacedItem,
@@ -158,6 +164,8 @@ function HouseWorkspace({
   const [pendingPlacement, setPendingPlacement] = useState<PendingItemPlacement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [askAanganOpen, setAskAanganOpen] = useState(false);
+  const [talkPhoneModalOpen, setTalkPhoneModalOpen] = useState(false);
+  const [talkPhoneEditMember, setTalkPhoneEditMember] = useState<FamilyMember | null>(null);
   const [demoChatVersion, setDemoChatVersion] = useState(0);
   const [speechBubbles, setSpeechBubbles] = useState<SpeechBubbleItem[]>([]);
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
@@ -798,7 +806,6 @@ function HouseWorkspace({
             activeRoomId={effectiveRoomId}
             onSelectRoom={handleSelectRoom}
             onOpenSettings={() => setSettingsOpen(true)}
-            onOpenAskAangan={voiceEnabled ? () => setAskAanganOpen(true) : undefined}
             voiceEnabled={voiceEnabled}
             onOpenMemberChat={
               activeRoomMember
@@ -867,7 +874,6 @@ function HouseWorkspace({
           <>
             <PixelHeader
               title={t(NAV_TITLE_KEYS[activeNavTab])}
-              onOpenAskAangan={voiceEnabled ? () => setAskAanganOpen(true) : undefined}
               onOpenSettings={() => setSettingsOpen(true)}
             />
             <main className="flex-1 min-h-0 flex flex-col">
@@ -915,7 +921,13 @@ function HouseWorkspace({
         )}
       </div>
 
-      <PixelBottomNavbar activeTab={activeNavTab} onSelectTab={handleSelectNavTab} />
+      <PixelBottomNavbar
+        activeTab={activeNavTab}
+        onSelectTab={handleSelectNavTab}
+        talkOpen={askAanganOpen}
+        talkDisabled={!voiceEnabled}
+        onOpenTalk={voiceEnabled ? () => setAskAanganOpen(true) : undefined}
+      />
 
       <SettingsModal
         isOpen={settingsOpen}
@@ -927,10 +939,38 @@ function HouseWorkspace({
         onClose={() => setSettingsOpen(false)}
       />
 
+      <RoomPhoneModal
+        isOpen={talkPhoneModalOpen}
+        members={familyMembers}
+        isOwner={isHouseOwner}
+        claimedMemberId={activeClaimedMemberId}
+        isDemo={isDemoHouse}
+        onAddNumber={(member) => {
+          if (!isDemoHouse) {
+            setTalkPhoneModalOpen(false);
+            setTalkPhoneEditMember(member);
+          }
+        }}
+        onClose={() => setTalkPhoneModalOpen(false)}
+      />
+
+      {talkPhoneEditMember && !isDemoHouse ? (
+        <FamilyMemberModal
+          initialMember={talkPhoneEditMember}
+          showPhoneField={true}
+          focusPhone={true}
+          onSave={handleSaveFamilyMember}
+          onDelete={isHouseOwner ? handleDeleteFamilyMember : undefined}
+          onClose={() => setTalkPhoneEditMember(null)}
+        />
+      ) : null}
+
       {voiceEnabled ? (
         <AskAanganModal
           isOpen={askAanganOpen}
           isDemo={isDemoHouse}
+          isOwner={isHouseOwner}
+          claimedMemberId={activeClaimedMemberId}
           members={familyMembers}
           petNames={housePets.map((pet) => pet.name)}
           onClose={() => setAskAanganOpen(false)}
@@ -939,6 +979,42 @@ function HouseWorkspace({
             setSelectedMember(null);
             setChatMemberId(threadId === FAMILY_GROUP_ID ? null : threadId);
             setActiveNavTab('chat');
+          }}
+          onNavigateScreen={(target: { screen: TalkOpenScreenTarget; memberId?: string }) => {
+            if (target.screen === 'home') {
+              navigateToRoom(LIVING_ROOM_ID);
+              return;
+            }
+            if (target.screen === 'room') {
+              navigateToRoom(target.memberId || LIVING_ROOM_ID);
+              return;
+            }
+            if (target.screen === 'chat') {
+              setSelectedMember(null);
+              setChatMemberId(
+                !target.memberId || target.memberId === FAMILY_GROUP_ID
+                  ? null
+                  : target.memberId,
+              );
+              setActiveNavTab('chat');
+              return;
+            }
+            if (target.screen === 'build') {
+              handleSelectNavTab('build');
+              return;
+            }
+            if (target.screen === 'family') {
+              handleSelectNavTab('family');
+              return;
+            }
+            if (target.screen === 'phone') {
+              setTalkPhoneModalOpen(true);
+            }
+          }}
+          onAddNumber={(member) => {
+            if (!isDemoHouse) {
+              setTalkPhoneEditMember(member);
+            }
           }}
         />
       ) : null}
