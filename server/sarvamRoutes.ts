@@ -1211,5 +1211,155 @@ export function createSarvamRouter() {
     }
   });
 
+  router.post('/call-opener', async (req: Request, res: Response) => {
+    try {
+      const apiKey = getSarvamApiKey();
+      const memberName =
+        typeof req.body?.memberName === 'string'
+          ? req.body.memberName.trim().slice(0, 32)
+          : '';
+      const relation =
+        typeof req.body?.relation === 'string'
+          ? req.body.relation.trim().slice(0, 32)
+          : 'Family';
+      const rawLang =
+        typeof req.body?.targetLanguageCode === 'string'
+          ? req.body.targetLanguageCode.trim()
+          : '';
+      const targetLanguageCode = ALLOWED_LANGUAGE_CODES.has(rawLang) ? rawLang : 'en-IN';
+      const rawDays = req.body?.lastCalledDaysAgo;
+      const lastCalledDaysAgo =
+        typeof rawDays === 'number' && Number.isFinite(rawDays) && rawDays >= 0
+          ? Math.min(3650, Math.floor(rawDays))
+          : null;
+
+      if (!memberName) {
+        res.status(400).json({ error: 'Please choose a family member first.' });
+        return;
+      }
+
+      const cleanList = (input: unknown, maxItems: number, maxLen: number): string[] => {
+        if (!Array.isArray(input)) return [];
+        const items: string[] = [];
+        for (const entry of input) {
+          if (typeof entry !== 'string') continue;
+          const trimmed = entry.replace(/\s+/g, ' ').trim().slice(0, maxLen);
+          if (!trimmed) continue;
+          items.push(trimmed);
+          if (items.length >= maxItems) break;
+        }
+        return items;
+      };
+
+      const recentMessages = cleanList(req.body?.recentMessages, 5, 140);
+      const recentMemories = cleanList(req.body?.recentMemories, 4, 80);
+
+      // Uses 1 sarvam-105b call
+      if (!(await consumeDemoQuotaOrRespond(res, 1))) {
+        return;
+      }
+
+      const contextLines: string[] = [
+        `Recipient: ${memberName} (${relation}), preferred language: ${targetLanguageCode}.`,
+        lastCalledDaysAgo === null
+          ? 'Call cadence: have not logged a call yet.'
+          : lastCalledDaysAgo === 0
+            ? 'Call cadence: already called today.'
+            : `Call cadence: last called ${lastCalledDaysAgo} day(s) ago.`,
+      ];
+      if (recentMessages.length > 0) {
+        contextLines.push(
+          'Recent chat snippets:\n' + recentMessages.map((m) => `- "${m}"`).join('\n'),
+        );
+      }
+      if (recentMemories.length > 0) {
+        contextLines.push(
+          'Shared house memories/photos:\n' + recentMemories.map((m) => `- "${m}"`).join('\n'),
+        );
+      }
+
+      const systemPrompt = [
+        'You help family members overcome awkwardness before making a phone call.',
+        'Return ONLY valid JSON with this exact shape: {"starters":["...","...","..."],"openerEn":"..."}',
+        'Rules:',
+        '- Provide exactly 3 short, warm, specific talking points (max 14 words each).',
+        '- Reference the provided recent messages or memories naturally when available; otherwise suggest gentle everyday Indian family check-ins.',
+        '- "openerEn" must be ONE warm, natural first sentence to say when they pick up the phone (max 22 words, simple English that translates cleanly into Indian languages).',
+        '- No markdown fences, no extra keys, no commentary.',
+      ].join('\n');
+
+      const chatRes = await fetch(`${SARVAM_BASE_URL}/v2/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': apiKey,
+        },
+        body: JSON.stringify({
+          model: 'sarvam-105b',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: contextLines.join('\n') },
+          ],
+          reasoning_effort: 'low',
+          temperature: 0.45,
+          max_tokens: 320,
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+
+      if (!chatRes.ok) {
+        const chatErr = await parseSarvamError(chatRes);
+        res.status(chatRes.status >= 500 ? 502 : chatRes.status).json({ error: chatErr });
+        return;
+      }
+
+      const chatJson = await readSarvamJson<{
+        choices?: Array<{
+          message?: {
+            content?: string | null;
+          };
+        }>;
+      }>(chatRes, 'Sarvam call opener');
+
+      const rawContent = (chatJson.choices?.[0]?.message?.content || '').trim();
+      const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        res.status(502).json({ error: 'Sarvam returned an unexpected opener format.' });
+        return;
+      }
+
+      let parsed: { starters?: unknown; openerEn?: unknown } = {};
+      try {
+        parsed = JSON.parse(jsonMatch[0]) as { starters?: unknown; openerEn?: unknown };
+      } catch {
+        res.status(502).json({ error: 'Sarvam returned unreadable opener JSON.' });
+        return;
+      }
+
+      const starters = cleanList(parsed.starters, 3, 120);
+      const openerEn =
+        typeof parsed.openerEn === 'string' && parsed.openerEn.trim()
+          ? parsed.openerEn.trim().slice(0, 220)
+          : `Hi ${memberName}, I was thinking of you and wanted to hear your voice for a minute.`;
+
+      if (starters.length === 0) {
+        res.status(502).json({ error: 'Could not generate call starters. Please try again.' });
+        return;
+      }
+
+      res.json({
+        starters,
+        openerEn,
+      });
+    } catch (error) {
+      const errObj = error as Error & { statusCode?: number };
+      const statusCode =
+        errObj.statusCode && errObj.statusCode >= 400 ? errObj.statusCode : 500;
+      res.status(statusCode).json({
+        error: errObj.message || 'Failed to generate call opener.',
+      });
+    }
+  });
+
   return router;
 }

@@ -72,6 +72,13 @@ import {
   setStoredDemoModeFlag,
 } from './services/storageScope';
 import {
+  buildDemoStarterMemory,
+  DEMO_STARTER_MEMORY_ID,
+  getDemoSeededLastCalledAt,
+  loadLocalLastCalledMap,
+  saveLocalLastCalledTimestamp,
+} from './utils/callCadence';
+import {
   DEFAULT_CHARACTER_SPOT,
   FamilyMember,
   HumanAppearanceTraits,
@@ -115,6 +122,7 @@ interface MemberSyncAdapter {
   saveAvatar: (memberId: string, traits: HumanAppearanceTraits) => Promise<void>;
   deleteAvatar: (memberId: string) => Promise<void>;
   moveMyCharacter: (roomId: string, x: number, z: number) => Promise<MemberLocation>;
+  markMemberCalled: (memberId: string) => Promise<number>;
 }
 
 interface PetSyncAdapter {
@@ -215,6 +223,10 @@ function HouseWorkspace({
   const [talkPhoneModalOpen, setTalkPhoneModalOpen] = useState(false);
   const [talkPhoneEditMember, setTalkPhoneEditMember] = useState<FamilyMember | null>(null);
   const [demoChatVersion, setDemoChatVersion] = useState(0);
+  const [localLastCalledMap, setLocalLastCalledMap] = useState<Record<string, number>>(() =>
+    loadLocalLastCalledMap(),
+  );
+  const [demoStarterDismissed, setDemoStarterDismissed] = useState(false);
   const [speechBubbles, setSpeechBubbles] = useState<SpeechBubbleItem[]>([]);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourTargetsNeeded, setTourTargetsNeeded] = useState(false);
@@ -227,21 +239,48 @@ function HouseWorkspace({
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const messagesSeededRef = useRef(false);
 
-  const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
-  const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
-  const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
-  const combinedRoomItems = useMemo<PlacedRoomItem[]>(() => {
-    if (!syncedMemoryAdapter) {
-      return placedItems;
-    }
-    const legacyFloorItems = placedItems.filter(
-      (item) => item.spot !== 'wall' && item.spot !== 'shelf',
-    );
-    return [...syncedMemoryAdapter.memories, ...legacyFloorItems];
-  }, [syncedMemoryAdapter, placedItems]);
   const isHouseOwner = syncedMemberAdapter ? syncedMemberAdapter.myRole === 'owner' : true;
   const isDemoHouse = mode === 'demo' || Boolean(houseInfo?.isDemo);
   const voiceEnabled = mode === 'account';
+
+  const rawFamilyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
+  const familyMembers = useMemo<FamilyMember[]>(
+    () =>
+      rawFamilyMembers.map((member) => {
+        const localTs = localLastCalledMap[member.id];
+        const serverTs = member.lastCalledAt;
+        const seededDemoTs =
+          isDemoHouse && serverTs === undefined && localTs === undefined
+            ? getDemoSeededLastCalledAt(member.id)
+            : undefined;
+        const bestTs =
+          serverTs !== undefined && localTs !== undefined
+            ? Math.max(serverTs, localTs)
+            : (serverTs ?? localTs ?? seededDemoTs);
+        return bestTs !== undefined ? { ...member, lastCalledAt: bestTs } : member;
+      }),
+    [rawFamilyMembers, localLastCalledMap, isDemoHouse],
+  );
+  const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
+  const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
+  const combinedRoomItems = useMemo<PlacedRoomItem[]>(() => {
+    const baseItems = syncedMemoryAdapter
+      ? [
+          ...syncedMemoryAdapter.memories,
+          ...placedItems.filter((item) => item.spot !== 'wall' && item.spot !== 'shelf'),
+        ]
+      : placedItems;
+    const hasLeftFrame = baseItems.some(
+      (item) =>
+        item.roomId === LIVING_ROOM_ID &&
+        item.spot === 'wall' &&
+        item.slotId === 'frame_left',
+    );
+    if (isDemoHouse && !demoStarterDismissed && !hasLeftFrame) {
+      return [...baseItems, buildDemoStarterMemory()];
+    }
+    return baseItems;
+  }, [syncedMemoryAdapter, placedItems, isDemoHouse, demoStarterDismissed]);
   const tourSessionKey = isDemoHouse
     ? houseScope
       ? `aangan_demo_tour_done_${houseScope}`
@@ -576,6 +615,13 @@ function HouseWorkspace({
   };
 
   const handleDeletePlacedItem = (id: string) => {
+    if (id === DEMO_STARTER_MEMORY_ID) {
+      setDemoStarterDismissed(true);
+      if (selectedRoomItemId === id) {
+        setSelectedRoomItemId(null);
+      }
+      return;
+    }
     if (syncedMemoryAdapter?.memories.some((item) => item.id === id)) {
       void syncedMemoryAdapter.deleteMemory(id).catch((err) => {
         console.warn('[memories] delete failed:', err instanceof Error ? err.message : err);
@@ -593,6 +639,9 @@ function HouseWorkspace({
     story: ItemVoiceStory,
     audioBlob?: Blob,
   ) => {
+    if (id === DEMO_STARTER_MEMORY_ID) {
+      throw new Error('Add your own memory photo to record a voice story.');
+    }
     if (syncedMemoryAdapter?.memories.some((item) => item.id === id)) {
       if (!audioBlob) {
         throw new Error('Voice clip was not captured.');
@@ -728,6 +777,68 @@ function HouseWorkspace({
       saveLocalMemberLocation(activeClaimedMemberId, roomId, x, z, familyMembers),
     );
   };
+
+  const handleMarkMemberCalled = useCallback(
+    async (member: FamilyMember) => {
+      const optimisticNow = Date.now();
+      setLocalLastCalledMap(saveLocalLastCalledTimestamp(member.id, optimisticNow));
+      if (syncedMemberAdapter) {
+        try {
+          const savedAt = await syncedMemberAdapter.markMemberCalled(member.id);
+          setLocalLastCalledMap(saveLocalLastCalledTimestamp(member.id, savedAt));
+        } catch (err) {
+          console.warn('[calls] markMemberCalled failed:', err instanceof Error ? err.message : err);
+        }
+      }
+    },
+    [syncedMemberAdapter],
+  );
+
+  const recentMessagesByMember = useMemo<Record<string, string[]>>(() => {
+    const map: Record<string, string[]> = {};
+    const sourceMessages = syncedChatAdapter?.messages ?? [];
+    for (let i = sourceMessages.length - 1; i >= 0; i--) {
+      const msg = sourceMessages[i];
+      const text = (msg.originalText || msg.translatedText || '').trim();
+      if (!text) continue;
+      if (msg.threadId !== FAMILY_GROUP_ID) {
+        const list = map[msg.threadId] ?? [];
+        if (list.length < 4) {
+          list.push(text.slice(0, 140));
+          map[msg.threadId] = list;
+        }
+      } else if (msg.senderMemberId) {
+        const list = map[msg.senderMemberId] ?? [];
+        if (list.length < 4) {
+          list.push(text.slice(0, 140));
+          map[msg.senderMemberId] = list;
+        }
+      }
+    }
+    return map;
+  }, [syncedChatAdapter?.messages]);
+
+  const recentMemoriesByMember = useMemo<Record<string, string[]>>(() => {
+    const map: Record<string, string[]> = {};
+    const sharedLivingRoomTitles = combinedRoomItems
+      .filter((item) => item.roomId === LIVING_ROOM_ID)
+      .map((item) => item.name.trim())
+      .filter(Boolean)
+      .slice(0, 2);
+
+    for (const member of familyMembers) {
+      const ownTitles = combinedRoomItems
+        .filter((item) => item.roomId === member.id)
+        .map((item) => item.name.trim())
+        .filter(Boolean)
+        .slice(0, 2);
+      const merged = [...ownTitles, ...sharedLivingRoomTitles].slice(0, 4);
+      if (merged.length > 0) {
+        map[member.id] = merged;
+      }
+    }
+    return map;
+  }, [combinedRoomItems, familyMembers]);
 
   const handleSendAskAanganMessage = async (input: {
     threadId: ChatThreadId;
@@ -1106,6 +1217,9 @@ function HouseWorkspace({
             onSendGift={handleSendGift}
             onSaveMember={handleSaveFamilyMember}
             onDeleteMember={handleDeleteFamilyMember}
+            recentMessagesByMember={recentMessagesByMember}
+            recentMemoriesByMember={recentMemoriesByMember}
+            onMarkCalled={handleMarkMemberCalled}
           />
         ) : (
           <>
@@ -1184,6 +1298,10 @@ function HouseWorkspace({
         isOwner={isHouseOwner}
         claimedMemberId={activeClaimedMemberId}
         isDemo={isDemoHouse}
+        voiceEnabled={voiceEnabled}
+        recentMessagesByMember={recentMessagesByMember}
+        recentMemoriesByMember={recentMemoriesByMember}
+        onMarkCalled={handleMarkMemberCalled}
         onAddNumber={(member) => {
           if (!isDemoHouse) {
             setTalkPhoneModalOpen(false);
@@ -1490,6 +1608,7 @@ function AccountWorkspace({
   const saveAvatar = useMutation(api.members.saveAvatar);
   const deleteAvatar = useMutation(api.members.deleteAvatar);
   const moveMyCharacter = useMutation(api.members.moveMyCharacter);
+  const markMemberCalled = useMutation(api.members.markMemberCalled);
   const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
   const sendChatMessage = useMutation(api.chat.sendMessage);
   const sendGiftMutation = useMutation(api.chat.sendGift);
@@ -1548,6 +1667,9 @@ function AccountWorkspace({
       moveMyCharacter: async (roomId, x, z) => {
         return await moveMyCharacter({ roomId, x, z });
       },
+      markMemberCalled: async (memberId) => {
+        return await markMemberCalled({ memberId });
+      },
     }),
     [
       members,
@@ -1560,6 +1682,7 @@ function AccountWorkspace({
       saveAvatar,
       deleteAvatar,
       moveMyCharacter,
+      markMemberCalled,
     ],
   );
 

@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { CoatStyle } from '../../types/customization';
 import { FamilyMember } from '../../types/family';
 import { HousePet, MAX_HOUSE_PETS } from '../../types/pet';
+import {
+  formatCallBadge,
+  getDaysSinceCall,
+  isCallOverdue,
+} from '../../utils/callCadence';
 import { PixelChevronRightIcon } from '../pixel/PixelIcons';
 import { FamilyMemberModal } from './FamilyMemberModal';
 import { FamilyPetModal } from './FamilyPetModal';
@@ -115,7 +120,18 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
             </div>
           ) : (
             <ul className="flex flex-col gap-2.5">
-              {members.map((member) => (
+              {members.map((member) => {
+                const daysSince = getDaysSinceCall(member.lastCalledAt);
+                const overdue = isCallOverdue(member.lastCalledAt);
+                const isSelf = member.id === claimedMemberId;
+                const badgeClass =
+                  daysSince === 0
+                    ? 'bg-[#3e7c67] text-[#f6f2e8]'
+                    : overdue
+                      ? 'bg-[#b93524] text-[#f6f2e8]'
+                      : 'bg-[#d5cdba] text-[#1d1b18]';
+
+                return (
                 <li key={member.id} className="flex items-stretch gap-2">
                   <button
                     type="button"
@@ -132,9 +148,18 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
                       </div>
 
                       <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="font-pixel-display text-xs sm:text-sm text-[#1d1b18] truncate">
-                          {member.name}
-                        </span>
+                        <div className="flex items-center gap-2 flex-wrap min-w-0">
+                          <span className="font-pixel-display text-xs sm:text-sm text-[#1d1b18] truncate">
+                            {member.name}
+                          </span>
+                          {!isSelf ? (
+                            <span
+                              className={`border border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[7px] leading-none whitespace-nowrap shrink-0 ${badgeClass}`}
+                            >
+                              {formatCallBadge(member.lastCalledAt)}
+                            </span>
+                          ) : null}
+                        </div>
                         <span className="font-pixel-body text-xl leading-none text-[#575045] truncate">
                           {member.relation}
                         </span>
@@ -154,7 +179,8 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
                     </button>
                   ) : null}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </section>

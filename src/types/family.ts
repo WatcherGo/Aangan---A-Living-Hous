@@ -53,6 +53,7 @@ export interface FamilyMember {
   voiceSpeaker: 'priya' | 'shubh';
   roomColors?: RoomColorOverrides;
   phoneNumber?: string;
+  lastCalledAt?: number;
 }
 
 const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;

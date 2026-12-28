@@ -40,8 +40,10 @@ import {
   PixelBackIcon,
   PixelChatNavIcon,
   PixelGearIcon,
+  PixelPhoneIcon,
   PixelResetViewIcon,
 } from '../pixel/PixelIcons';
+import { getMostOverdueMember } from '../../utils/callCadence';
 import {
   MultiPetActionEvent,
   QuirkId,
@@ -126,6 +128,9 @@ interface SandboxGameScreenProps {
   onSendGift?: (member: FamilyMember, giftType: GiftType, note: string) => Promise<void>;
   onSaveMember?: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
   onDeleteMember?: (memberId: string) => Promise<void> | void;
+  recentMessagesByMember?: Record<string, string[]>;
+  recentMemoriesByMember?: Record<string, string[]>;
+  onMarkCalled?: (member: FamilyMember) => Promise<void> | void;
   tourPaused?: boolean;
   tourTargetsActive?: boolean;
   onTourTargetsChange?: (targets: RoomTourTargets) => void;
@@ -175,6 +180,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onSendGift,
   onSaveMember,
   onDeleteMember,
+  recentMessagesByMember,
+  recentMemoriesByMember,
+  onMarkCalled,
   tourPaused = false,
   tourTargetsActive = false,
   onTourTargetsChange,
@@ -190,9 +198,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [editingPet, setEditingPet] = useState<HousePet | null>(null);
   const [movingHere, setMovingHere] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [phoneInitialMemberId, setPhoneInitialMemberId] = useState<string | null>(null);
   const [phoneEditMember, setPhoneEditMember] = useState<FamilyMember | null>(null);
   const [zoomFocusLabel, setZoomFocusLabel] = useState<string | null>(null);
   const [ammaHintHidden, setAmmaHintHidden] = useState(false);
+  const [callNudgeHidden, setCallNudgeHidden] = useState(false);
+  const overdueCallTarget = useMemo(
+    () => (isMemberRoom ? null : getMostOverdueMember(familyMembers, claimedMemberId)),
+    [isMemberRoom, familyMembers, claimedMemberId],
+  );
   const [selectedMenuMemberId, setSelectedMenuMemberId] = useState<string | null>(null);
   const [memberWaveEvent, setMemberWaveEvent] = useState<{ memberId: string; nonce: number } | null>(null);
   const memberWaveNonceRef = useRef(0);
@@ -524,6 +538,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               ? undefined
               : () => {
                   setSelectedMenuMemberId(null);
+                  setPhoneInitialMemberId(null);
                   setPhoneModalOpen(true);
                 }
           }
@@ -880,30 +895,62 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         ) : null}
 
         {!isMemberRoom &&
-        showAmmaHint &&
-        onOpenAmmaHint &&
-        !ammaHintHidden &&
         !pendingItemName &&
         !avatarPanelOpen &&
         !selectedItem &&
-        !selectedPet ? (
-          <div className="absolute bottom-3 left-3 z-20 flex items-center bg-[#f4b41b] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18]">
-            <button
-              type="button"
-              onClick={onOpenAmmaHint}
-              className="flex items-center gap-1.5 px-2.5 py-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer whitespace-nowrap"
-            >
-              <PixelChatNavIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>Send Amma a message</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setAmmaHintHidden(true)}
-              aria-label="Dismiss hint"
-              className="border-l-2 border-[#1d1b18] px-2 py-2 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer hover:bg-[#e5a610]"
-            >
-              X
-            </button>
+        !selectedPet &&
+        ((showAmmaHint && onOpenAmmaHint && !ammaHintHidden) ||
+          (overdueCallTarget && !callNudgeHidden)) ? (
+          <div className="absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2">
+            {overdueCallTarget && !callNudgeHidden ? (
+              <div className="flex items-center bg-[#b93524] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMenuMemberId(null);
+                    setPhoneInitialMemberId(overdueCallTarget.member.id);
+                    setPhoneModalOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-2 font-pixel-display text-[8px] text-[#f6f2e8] uppercase cursor-pointer whitespace-nowrap"
+                >
+                  <PixelPhoneIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {overdueCallTarget.days === null
+                      ? `Call ${overdueCallTarget.member.name}`
+                      : `${overdueCallTarget.days}d since ${overdueCallTarget.member.name}`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCallNudgeHidden(true)}
+                  aria-label="Dismiss call reminder"
+                  className="border-l-2 border-[#1d1b18] px-2 py-2 font-pixel-display text-[8px] text-[#f6f2e8] cursor-pointer hover:bg-[#9c2b1c]"
+                >
+                  X
+                </button>
+              </div>
+            ) : null}
+
+            {showAmmaHint && onOpenAmmaHint && !ammaHintHidden ? (
+              <div className="flex items-center bg-[#f4b41b] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18]">
+                <button
+                  type="button"
+                  onClick={onOpenAmmaHint}
+                  className="flex items-center gap-1.5 px-2.5 py-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer whitespace-nowrap"
+                >
+                  <PixelChatNavIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Send Amma a message</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAmmaHintHidden(true)}
+                  aria-label="Dismiss hint"
+                  className="border-l-2 border-[#1d1b18] px-2 py-2 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer hover:bg-[#e5a610]"
+                >
+                  X
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </section>
@@ -928,12 +975,20 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           isOwner={isOwner}
           claimedMemberId={claimedMemberId}
           isDemo={isDemo}
+          voiceEnabled={voiceEnabled}
+          initialMemberId={phoneInitialMemberId}
+          recentMessagesByMember={recentMessagesByMember}
+          recentMemoriesByMember={recentMemoriesByMember}
+          onMarkCalled={onMarkCalled}
           onAddNumber={(member) => {
             if (!isDemo && onSaveMember) {
               setPhoneEditMember(member);
             }
           }}
-          onClose={() => setPhoneModalOpen(false)}
+          onClose={() => {
+            setPhoneModalOpen(false);
+            setPhoneInitialMemberId(null);
+          }}
         />
       ) : null}
 

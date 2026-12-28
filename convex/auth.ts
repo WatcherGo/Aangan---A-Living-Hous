@@ -435,10 +435,21 @@ export const startDemoHouse = demoAuthMutation({
       joinedAt: now,
     });
 
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const DEMO_LAST_CALLED_OFFSET_MS: Record<string, number> = {
+      amma: 5 * DAY_MS,
+      appa: 2 * DAY_MS,
+      aarav: 6 * 60 * 60 * 1000,
+      diya: 4 * DAY_MS,
+      dadi: 9 * DAY_MS,
+    };
+
     for (const member of DEMO_SAMPLE_MEMBERS) {
+      const offset = DEMO_LAST_CALLED_OFFSET_MS[member.memberId];
       await ctx.db.insert('familyMembers', {
         houseId,
         ...member,
+        ...(offset !== undefined ? { lastCalledAt: now - offset } : {}),
         updatedAt: now,
       });
     }

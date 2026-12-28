@@ -331,3 +331,45 @@ export async function askAanganPlan(
 
   throw new Error('Talk returned an incomplete action.');
 }
+
+export interface CallOpenerResult {
+  starters: string[];
+  openerEn: string;
+}
+
+export async function generateCallOpener(params: {
+  memberName: string;
+  relation: string;
+  targetLanguageCode: SarvamLanguageCode;
+  recentMessages?: string[];
+  recentMemories?: string[];
+  lastCalledDaysAgo?: number | null;
+}): Promise<CallOpenerResult> {
+  const response = await fetch('/api/sarvam/call-opener', {
+    method: 'POST',
+    headers: getSarvamAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(params),
+  });
+
+  const payload = await readJsonSafely<Partial<CallOpenerResult> & { error?: string }>(
+    response,
+    'Could not generate call starters with Sarvam AI.',
+  );
+
+  if (
+    !response.ok ||
+    !Array.isArray(payload.starters) ||
+    payload.starters.length === 0 ||
+    typeof payload.openerEn !== 'string' ||
+    !payload.openerEn.trim()
+  ) {
+    throw new Error(payload.error || 'Could not generate call starters with Sarvam AI.');
+  }
+
+  return {
+    starters: payload.starters
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .slice(0, 3),
+    openerEn: payload.openerEn.trim(),
+  };
+}

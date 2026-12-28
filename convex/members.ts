@@ -61,6 +61,7 @@ const memberInputValidator = v.object({
   voiceSpeaker: v.union(v.literal('priya'), v.literal('shubh')),
   roomColors: v.optional(roomColorsValidator),
   phoneNumber: v.optional(v.string()),
+  lastCalledAt: v.optional(v.number()),
 });
 
 const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
@@ -183,6 +184,7 @@ function sanitizeMemberInput(raw: {
     rugCheckerAlt: string;
   };
   phoneNumber?: string;
+  lastCalledAt?: number;
 }) {
   const memberId = sanitizeMemberId(raw.id);
   const name = raw.name.trim().slice(0, 32);
@@ -320,6 +322,7 @@ export const getHouseState = query({
         voiceSpeaker: doc.voiceSpeaker,
         ...(doc.roomColors ? { roomColors: doc.roomColors } : {}),
         ...(!houseCtx.house.isDemo && doc.phoneNumber ? { phoneNumber: doc.phoneNumber } : {}),
+        ...(doc.lastCalledAt !== undefined ? { lastCalledAt: doc.lastCalledAt } : {}),
       })),
       avatars: avatarDocs
         .filter((doc) => validMemberIds.has(doc.memberId))
@@ -698,6 +701,7 @@ export const upsertMember = mutation({
       voiceSpeaker: clean.voiceSpeaker,
       roomColors: clean.roomColors,
       ...(savedPhoneNumber ? { phoneNumber: savedPhoneNumber } : {}),
+      ...(existing?.lastCalledAt !== undefined ? { lastCalledAt: existing.lastCalledAt } : {}),
     };
   },
 });
@@ -966,5 +970,35 @@ export const completeTour = mutation({
       });
     }
     return null;
+  },
+});
+
+export const markMemberCalled = mutation({
+  args: {
+    memberId: v.string(),
+  },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const { houseId } = await requireHouseMember(ctx);
+    const memberId = sanitizeMemberId(args.memberId);
+
+    const targetMember = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+
+    if (!targetMember) {
+      throw new ConvexError('Family member not found in this house.');
+    }
+
+    const now = Date.now();
+    await ctx.db.patch(targetMember._id, {
+      lastCalledAt: now,
+      updatedAt: now,
+    });
+
+    return now;
   },
 });

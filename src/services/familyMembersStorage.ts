@@ -141,6 +141,11 @@ export function sanitizeFamilyMember(raw: unknown): FamilyMember | null {
 
   const voiceSpeaker = obj.voiceSpeaker === 'priya' ? 'priya' : 'shubh';
 
+  const lastCalledAt =
+    typeof obj.lastCalledAt === 'number' && Number.isFinite(obj.lastCalledAt) && obj.lastCalledAt > 0
+      ? Math.round(obj.lastCalledAt)
+      : undefined;
+
   return {
     id,
     name,
@@ -150,6 +155,7 @@ export function sanitizeFamilyMember(raw: unknown): FamilyMember | null {
     defaultLanguageCode: lang,
     voiceSpeaker,
     roomColors: sanitizeRoomColors(obj.roomColors) ?? ROOM_THEME_PRESETS[0].roomColors,
+    ...(lastCalledAt !== undefined ? { lastCalledAt } : {}),
   };
 }
 
