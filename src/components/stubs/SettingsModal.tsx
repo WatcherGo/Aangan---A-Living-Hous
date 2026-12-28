@@ -9,6 +9,8 @@ export interface HouseAccountInfo {
   role: 'owner' | 'member';
   username: string | null;
   claimedMemberName?: string | null;
+  isDemo?: boolean;
+  demoSarvamCalls?: number;
 }
 
 interface SettingsModalProps {
@@ -102,7 +104,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {mode === 'account' && houseInfo ? (
           <div className="mt-4 bg-[#eae4d3] border-2 border-[#1d1b18] p-3 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-pixel-display text-[9px] text-[#575045]">HOUSE</span>
+              <span className="font-pixel-display text-[9px] text-[#575045]">
+                {houseInfo.isDemo ? 'LIVE DEMO' : 'HOUSE'}
+              </span>
               <span className="font-pixel-body text-xl text-[#1d1b18] truncate">
                 {houseInfo.name}
               </span>
@@ -115,32 +119,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </div>
             ) : null}
-            {houseInfo.username ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-pixel-display text-[9px] text-[#575045]">ACCOUNT</span>
-                <span className="font-pixel-body text-xl text-[#1d1b18] truncate">
-                  {houseInfo.username}
+            {houseInfo.isDemo ? (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#d5cdba]">
+                <span className="font-pixel-display text-[9px] text-[#575045]">
+                  VOICE CALLS
+                </span>
+                <span className="font-pixel-body text-xl text-[#1d1b18] tabular-nums">
+                  {houseInfo.demoSarvamCalls ?? 0} / 25
                 </span>
               </div>
-            ) : null}
-            <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#d5cdba]">
-              <div>
-                <span className="font-pixel-display text-[9px] text-[#575045] block">
-                  INVITE CODE
-                </span>
-                <span className="font-pixel-display text-xs tracking-widest text-[#1d1b18]">
-                  {houseInfo.inviteCode}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyInvite}
-                className="pixel-btn-surface min-h-[36px] px-2.5 flex items-center gap-1.5 font-pixel-display text-[8px] cursor-pointer"
-              >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'COPIED' : 'COPY'}</span>
-              </button>
-            </div>
+            ) : (
+              <>
+                {houseInfo.username ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel-display text-[9px] text-[#575045]">ACCOUNT</span>
+                    <span className="font-pixel-body text-xl text-[#1d1b18] truncate">
+                      {houseInfo.username}
+                    </span>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#d5cdba]">
+                  <div>
+                    <span className="font-pixel-display text-[9px] text-[#575045] block">
+                      INVITE CODE
+                    </span>
+                    <span className="font-pixel-display text-xs tracking-widest text-[#1d1b18]">
+                      {houseInfo.inviteCode}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyInvite}
+                    className="pixel-btn-surface min-h-[36px] px-2.5 flex items-center gap-1.5 font-pixel-display text-[8px] cursor-pointer"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? 'COPIED' : 'COPY'}</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="mt-4 bg-[#eae4d3] border-2 border-[#1d1b18] p-3 text-center flex flex-col gap-1">

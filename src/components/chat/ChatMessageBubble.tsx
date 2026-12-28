@@ -1,6 +1,12 @@
 import React from 'react';
 import { useI18n } from '../../i18n/I18nContext';
-import { ChatMessage, formatMessageTime, getLanguageLabel } from '../../types/chat';
+import {
+  ChatMessage,
+  formatMessageTime,
+  getGiftOption,
+  getLanguageLabel,
+} from '../../types/chat';
+import { GiftGlyph } from '../pixel/GiftGlyph';
 import { PixelSpeakerOnIcon } from '../pixel/PixelIcons';
 
 interface ChatMessageBubbleProps {
@@ -19,6 +25,11 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
   const isOwn = message.isOwnMessage !== false;
   const senderLabel = isOwn ? t('chat.you') : message.senderName || t('chat.familyFallback');
   const hasAudio = Boolean(message.audioUrl || message.audioBase64);
+  const giftOption = message.giftType ? getGiftOption(message.giftType) : null;
+  const giftNote =
+    giftOption && message.translatedText.trim() !== giftOption.sentLabel
+      ? message.translatedText.trim()
+      : null;
 
   return (
     <div className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
@@ -38,9 +49,25 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
           <span className="tabular-nums shrink-0">{formatMessageTime(message.createdAtIso)}</span>
         </div>
 
-        <p className="font-pixel-body text-2xl leading-snug text-[#1d1b18] break-words">
-          {message.translatedText}
-        </p>
+        {giftOption ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="inline-flex self-start items-center gap-2 bg-[#f4e5c3] border-2 border-[#1d1b18] px-2.5 py-1.5">
+              <GiftGlyph giftType={giftOption.type} className="w-5 h-5" />
+              <span className="font-pixel-display text-[9px] text-[#1d1b18] uppercase">
+                GIFT: {giftOption.label}
+              </span>
+            </div>
+            {giftNote ? (
+              <p className="font-pixel-body text-2xl leading-snug text-[#1d1b18] break-words">
+                {giftNote}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <p className="font-pixel-body text-2xl leading-snug text-[#1d1b18] break-words">
+            {message.translatedText}
+          </p>
+        )}
 
         {showOriginal ? (
           <p className="font-pixel-body text-lg leading-snug text-[#575045] border-t border-[#d5cdba] pt-1.5 break-words">
@@ -48,25 +75,27 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
           </p>
         ) : null}
 
-        <div className="flex items-center pt-0.5">
-          <button
-            type="button"
-            disabled={!hasAudio}
-            onClick={() => onTogglePlay(message)}
-            className={`min-h-[40px] px-3 py-1.5 flex items-center gap-2 font-pixel-display text-[9px] leading-tight shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
-              isPlaying ? 'pixel-btn-primary' : 'bg-[#d4deb3] text-[#1e2819] border-2 border-[#1d1b18] hover:bg-[#c6d39d]'
-            }`}
-          >
-            <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {isPlaying
-                ? t('chat.stopAudio')
-                : hasAudio
-                  ? t('chat.playVoice')
-                  : t('chat.noAudio')}
-            </span>
-          </button>
-        </div>
+        {!giftOption || hasAudio ? (
+          <div className="flex items-center pt-0.5">
+            <button
+              type="button"
+              disabled={!hasAudio}
+              onClick={() => onTogglePlay(message)}
+              className={`min-h-[40px] px-3 py-1.5 flex items-center gap-2 font-pixel-display text-[9px] leading-tight shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
+                isPlaying ? 'pixel-btn-primary' : 'bg-[#d4deb3] text-[#1e2819] border-2 border-[#1d1b18] hover:bg-[#c6d39d]'
+              }`}
+            >
+              <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isPlaying
+                  ? t('chat.stopAudio')
+                  : hasAudio
+                    ? t('chat.playVoice')
+                    : t('chat.noAudio')}
+              </span>
+            </button>
+          </div>
+        ) : null}
       </article>
     </div>
   );

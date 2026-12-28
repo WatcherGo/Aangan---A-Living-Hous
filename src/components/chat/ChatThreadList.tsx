@@ -5,6 +5,7 @@ import {
   ChatThreadId,
   FAMILY_GROUP_ID,
   formatMessageTime,
+  getGiftOption,
   getLanguageLabel,
 } from '../../types/chat';
 import { FamilyMember } from '../../types/family';
@@ -24,6 +25,15 @@ function getLastMessage(messages: ChatMessage[], threadId: ChatThreadId): ChatMe
     }
   }
   return undefined;
+}
+
+function formatThreadPreview(message: ChatMessage): string {
+  if (!message.giftType) return message.translatedText;
+  const gift = getGiftOption(message.giftType);
+  const text = message.translatedText.trim();
+  return text && text !== gift.sentLabel
+    ? `Gift (${gift.label}): ${text}`
+    : gift.sentLabel;
 }
 
 export const ChatThreadList: React.FC<ChatThreadListProps> = ({
@@ -80,7 +90,7 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
               }`}
             >
               {groupLast
-                ? groupLast.translatedText
+                ? formatThreadPreview(groupLast)
                 : t('chat.groupEmptySubtitle', { count: members.length })}
             </span>
           </div>
@@ -144,7 +154,7 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
                       }`}
                     >
                       {lastMsg
-                        ? lastMsg.translatedText
+                        ? formatThreadPreview(lastMsg)
                         : t('chat.memberSubtitle', {
                             relation: member.relation,
                             lang: getLanguageLabel(member.defaultLanguageCode),

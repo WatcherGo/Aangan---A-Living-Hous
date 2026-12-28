@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as chat from "../chat.js";
+import type * as demoLimits from "../demoLimits.js";
 import type * as houses from "../houses.js";
 import type * as members from "../members.js";
 import type * as pets from "../pets.js";
@@ -24,6 +25,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   chat: typeof chat;
+  demoLimits: typeof demoLimits;
   houses: typeof houses;
   members: typeof members;
   pets: typeof pets;

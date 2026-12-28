@@ -21,6 +21,8 @@ export interface LivingRoomDetailsOptions {
 export interface LivingRoomDetailsController {
   update: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
   phoneHitBox: THREE.Mesh;
+  tvHitBox: THREE.Mesh;
+  wallArtHitBox: THREE.Mesh;
 }
 
 function makeMetalMat(
@@ -172,7 +174,7 @@ export function buildLivingRoomDetails(
   addBlock(roomGroup, 6.42, 0.075, 0.085, 0, 3.04, -3.145, creamMat, false, true);
 
   for (let x = -2.85; x <= 2.95; x += 0.72) {
-    if (x > -0.35 && x < 1.85) continue;
+    if (x > -0.58 && x < 1.62) continue;
     addBlock(roomGroup, 0.055, 0.86, 0.028, x, 0.69, -3.168, wainsMat, false, true);
   }
 
@@ -185,24 +187,24 @@ export function buildLivingRoomDetails(
 
   // Light switch plate with raised toggle beside the sofa & lamp nook
   const switchGroup = new THREE.Group();
-  switchGroup.position.set(-1.14, 1.42, -3.165);
+  switchGroup.position.set(-1.52, 1.42, -3.165);
   addBlock(switchGroup, 0.14, 0.21, 0.025, 0, 0, 0, creamMat, false, true);
   addBlock(switchGroup, 0.045, 0.08, 0.036, 0, 0.01, 0.014, ivoryCeramic, false, true);
   addBlock(switchGroup, 0.018, 0.018, 0.015, 0, 0.075, 0.015, brassMat, false, false);
   addBlock(switchGroup, 0.018, 0.018, 0.015, 0, -0.075, 0.015, brassMat, false, false);
   roomGroup.add(switchGroup);
 
-  // Twin wall electrical outlet + braided lamp power cord
+  // Twin wall electrical outlet + braided lamp power cord beside reading corner
   const outletGroup = new THREE.Group();
-  outletGroup.position.set(-0.34, 0.44, -3.165);
+  outletGroup.position.set(-0.68, 0.44, -3.165);
   addBlock(outletGroup, 0.14, 0.2, 0.025, 0, 0, 0, creamMat, false, true);
   addBlock(outletGroup, 0.06, 0.045, 0.012, 0, 0.042, 0.014, slateMat, false, false);
   addBlock(outletGroup, 0.06, 0.045, 0.012, 0, -0.042, 0.014, slateMat, false, false);
   roomGroup.add(outletGroup);
 
-  addBlock(roomGroup, 0.022, 0.34, 0.022, -0.52, 0.42, -3.02, cordMat, false, false);
-  addBlock(roomGroup, 0.2, 0.022, 0.022, -0.43, 0.4, -3.1, cordMat, false, false);
-  addBlock(roomGroup, 0.045, 0.045, 0.04, -0.34, 0.4, -3.145, cordMat, false, false);
+  addBlock(roomGroup, 0.022, 0.34, 0.022, -0.86, 0.42, -3.02, cordMat, false, false);
+  addBlock(roomGroup, 0.2, 0.022, 0.022, -0.77, 0.4, -3.1, cordMat, false, false);
+  addBlock(roomGroup, 0.045, 0.045, 0.04, -0.68, 0.4, -3.145, cordMat, false, false);
 
   // ---------------------------------------------------------------------------
   // 3. Window Bay: Glass Glints, Brackets, Rings, Valance, Radiator & Exterior
@@ -285,11 +287,11 @@ export function buildLivingRoomDetails(
   outsideGroup.add(hillsGroup);
 
   // ---------------------------------------------------------------------------
-  // 4. Main Hall Seating: 3-Seater Wooden Sofa / Diwan + Low Coffee Table
-  //    Stays strictly inside back-left footprint (-2.7..-1.0, -2.6..-1.05).
+  // 4. Main Hall Seating: 3-Seater Wooden Sofa / Diwan facing the room & TV
   // ---------------------------------------------------------------------------
   const sofaGroup = new THREE.Group();
-  sofaGroup.position.set(-2.02, 0.04, -2.02);
+  sofaGroup.position.set(-2.42, 0.04, -1.86);
+  sofaGroup.rotation.y = Math.PI / 2;
 
   for (const lx of [-0.74, 0.74]) {
     for (const lz of [-0.38, 0.38]) {
@@ -322,9 +324,10 @@ export function buildLivingRoomDetails(
   addBlock(sofaGroup, 0.055, 0.035, 0.35, 0.92, 0.33, 0.14, creamMat, false, true);
   roomGroup.add(sofaGroup);
 
-  // Slim walnut coffee table tucked right in front of the sofa (flat center rug stays open!)
+  // Slim walnut coffee table centered right in front of the sofa (facing the rug & TV)
   const coffeeTable = new THREE.Group();
-  coffeeTable.position.set(-2.02, 0.04, -1.24);
+  coffeeTable.position.set(-1.54, 0.04, -1.86);
+  coffeeTable.rotation.y = Math.PI / 2;
   for (const lx of [-0.38, 0.38]) {
     for (const lz of [-0.14, 0.14]) {
       addBlock(coffeeTable, 0.055, 0.25, 0.055, lx, 0.125, lz, darkWalnut);
@@ -375,6 +378,20 @@ export function buildLivingRoomDetails(
   addGalleryFrame(-2.36, 2.52, 0.56, 0.46, 'arch');
   addGalleryFrame(-1.62, 2.52, 0.56, 0.46, 'horizon');
 
+  const zoomHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  tracker.materials.push(zoomHitMat);
+
+  const wallArtHitBox = new THREE.Mesh(
+    tracker.trackGeometry(new THREE.BoxGeometry(1.42, 0.58, 0.2)),
+    zoomHitMat,
+  );
+  wallArtHitBox.position.set(-1.99, 2.52, -3.12);
+  roomGroup.add(wallArtHitBox);
+
   // ---------------------------------------------------------------------------
   // 5. Side Table & Lamp Nook: Lower Shelf, Teacup, Book & Brass Pull Chain
   // ---------------------------------------------------------------------------
@@ -392,7 +409,7 @@ export function buildLivingRoomDetails(
   // ---------------------------------------------------------------------------
   // 6. Main Hall Entertainment Wall: Acoustic Slats + Smart TV + Walnut Credenza
   // ---------------------------------------------------------------------------
-  const tvCenterX = 0.76;
+  const tvCenterX = 0.52;
 
   // Vertical warm oak acoustic slat feature panel over dark charcoal felt
   const tvWallPanel = new THREE.Group();
@@ -429,6 +446,12 @@ export function buildLivingRoomDetails(
   const tvBiasLight = new THREE.PointLight('#F6B982', 0.34, 3.2, 2);
   tvBiasLight.position.set(0, 0.04, -0.02);
   tvGroup.add(tvBiasLight);
+  const tvHitBox = new THREE.Mesh(
+    tracker.trackGeometry(new THREE.BoxGeometry(1.66, 0.98, 0.22)),
+    zoomHitMat,
+  );
+  tvHitBox.position.set(0, 0, 0.04);
+  tvGroup.add(tvHitBox);
   roomGroup.add(tvGroup);
 
   // Low mid-century walnut TV credenza (top surface at y = 0.56 inside group -> 0.60 world)
@@ -548,8 +571,8 @@ export function buildLivingRoomDetails(
   //    Tucked in front-left corner facing across the rug straight toward the TV.
   // ---------------------------------------------------------------------------
   const accentChair = new THREE.Group();
-  accentChair.position.set(-2.26, 0.04, 1.98);
-  accentChair.rotation.y = 2.48;
+  accentChair.position.set(-1.76, 0.04, 1.62);
+  accentChair.rotation.y = 2.34;
   for (const lx of [-0.28, 0.28]) {
     for (const lz of [-0.26, 0.26]) {
       addBlock(accentChair, 0.065, 0.18, 0.065, lx, 0.09, lz, darkWalnut);
@@ -569,17 +592,17 @@ export function buildLivingRoomDetails(
   accentPillow.rotation.set(-0.2, -0.32, -0.1);
   roomGroup.add(accentChair);
 
-  // Cozy low woven jute ottoman pouf beside the accent chair
+  // Cozy low woven jute ottoman pouf angled neatly near the accent chair
   const poufGroup = new THREE.Group();
-  poufGroup.position.set(-1.38, 0.04, 2.28);
+  poufGroup.position.set(-1.12, 0.04, 2.02);
   addBlock(poufGroup, 0.46, 0.2, 0.46, 0, 0.1, 0, juteMat);
   addBlock(poufGroup, 0.42, 0.07, 0.42, 0, 0.23, 0, fabricLinen);
   addBlock(poufGroup, 0.48, 0.04, 0.48, 0, 0.12, 0, fabricTerracotta, false, true);
   roomGroup.add(poufGroup);
 
-  // Tiny round-style walnut & brass coaster side table beside the armchair
+  // Tiny round-style walnut & brass coaster side table tucked beside the armchair
   const cornerSideTable = new THREE.Group();
-  cornerSideTable.position.set(-2.56, 0.04, 1.18);
+  cornerSideTable.position.set(-2.48, 0.04, 1.24);
   addBlock(cornerSideTable, 0.06, 0.42, 0.06, 0, 0.21, 0, darkWalnut);
   addBlock(cornerSideTable, 0.28, 0.035, 0.28, 0, 0.018, 0, brassMat, false, true);
   addBlock(cornerSideTable, 0.36, 0.042, 0.36, 0, 0.44, 0, honeyWood);
@@ -591,7 +614,7 @@ export function buildLivingRoomDetails(
   // 8. Real-Time Analog Wooden Wall Clock (relocated clear of TV feature wall)
   // ---------------------------------------------------------------------------
   const clockGroup = new THREE.Group();
-  clockGroup.position.set(2.3, 2.18, -3.145);
+  clockGroup.position.set(2.3, 2.26, -3.145);
   addBlock(clockGroup, 0.54, 0.54, 0.065, 0, 0, 0, darkWalnut);
   addBlock(clockGroup, 0.48, 0.48, 0.075, 0, 0, 0.006, brassMat, false, true);
   addBlock(clockGroup, 0.41, 0.41, 0.08, 0, 0, 0.01, creamMat, false, true);
@@ -658,10 +681,14 @@ export function buildLivingRoomDetails(
   roomGroup.add(chimeGroup);
 
   const umbrellaGroup = new THREE.Group();
-  umbrellaGroup.position.set(2.92, 0.04, -2.92);
-  addBlock(umbrellaGroup, 0.12, 0.72, 0.12, 0, 0.36, 0, fabricTeal);
-  addBlock(umbrellaGroup, 0.04, 0.14, 0.04, 0, 0.78, 0, darkWalnut);
-  addBlock(umbrellaGroup, 0.09, 0.035, 0.04, -0.04, 0.85, 0, darkWalnut);
+  umbrellaGroup.position.set(2.88, 0.04, -2.86);
+  // Small walnut & brass umbrella stand grounding the corner
+  addBlock(umbrellaGroup, 0.28, 0.42, 0.28, 0, 0.21, 0, darkWalnut);
+  addBlock(umbrellaGroup, 0.31, 0.036, 0.31, 0, 0.42, 0, brassMat, false, true);
+  addBlock(umbrellaGroup, 0.2, 0.03, 0.2, 0, 0.435, 0, charcoalFelt, false, false);
+  addBlock(umbrellaGroup, 0.11, 0.44, 0.11, -0.02, 0.62, 0.01, fabricTeal);
+  addBlock(umbrellaGroup, 0.04, 0.14, 0.04, -0.02, 0.9, 0.01, darkWalnut);
+  addBlock(umbrellaGroup, 0.09, 0.035, 0.04, -0.06, 0.97, 0.01, darkWalnut);
   roomGroup.add(umbrellaGroup);
 
   // Left wall 2-tier floating display shelf above the key hook strip
@@ -777,7 +804,7 @@ export function buildLivingRoomDetails(
   const dialSideMat = tracker.makeMat('#EFE8D8', { roughness: 0.32 });
 
   const phoneGroup = new THREE.Group();
-  phoneGroup.position.set(2.3, 1.28, -3.14);
+  phoneGroup.position.set(2.3, 1.38, -3.14);
 
   // Deep oak wall shelf + walnut mounting backplate + iron corbel brackets
   addBlock(phoneGroup, 0.62, 0.22, 0.045, 0, 0.08, 0.022, darkWalnut, true, true);
@@ -945,5 +972,5 @@ export function buildLivingRoomDetails(
     chimeGroup.rotation.z = Math.sin(elapsedSec * 1.4) * 0.022;
   };
 
-  return { update, phoneHitBox };
+  return { update, phoneHitBox, tvHitBox, wallArtHitBox };
 }

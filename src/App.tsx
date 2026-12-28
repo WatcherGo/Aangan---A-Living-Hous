@@ -73,7 +73,13 @@ import {
   SAMPLE_FAMILY_MEMBERS,
   SarvamLanguageCode,
 } from './types/family';
-import { ChatMessage, ChatThreadId, FAMILY_GROUP_ID } from './types/chat';
+import {
+  ChatMessage,
+  ChatThreadId,
+  FAMILY_GROUP_ID,
+  getGiftOption,
+  GiftType,
+} from './types/chat';
 import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
 import { HousePet, SavedPet } from './types/pet';
@@ -111,6 +117,7 @@ interface HouseWorkspaceProps {
   syncedMemberAdapter?: MemberSyncAdapter;
   syncedChatAdapter?: ChatSyncAdapter;
   syncedPetAdapter?: PetSyncAdapter;
+  onSendGift?: (input: { memberId: string; giftType: GiftType; note?: string }) => Promise<void>;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
 }
@@ -122,6 +129,7 @@ function HouseWorkspace({
   syncedMemberAdapter,
   syncedChatAdapter,
   syncedPetAdapter,
+  onSendGift,
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
@@ -159,7 +167,12 @@ function HouseWorkspace({
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
   const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
   const isHouseOwner = syncedMemberAdapter ? syncedMemberAdapter.myRole === 'owner' : true;
+  const isDemoHouse = mode === 'demo' || Boolean(houseInfo?.isDemo);
   const voiceEnabled = mode === 'account';
+  const hasOwnMessage = Boolean(
+    syncedChatAdapter?.messages.some((message) => message.isOwnMessage),
+  );
+  const hasAmmaMember = familyMembers.some((member) => member.id === 'amma');
 
   const activeClaimedMemberId = syncedMemberAdapter
     ? syncedMemberAdapter.claimedMemberId
@@ -319,7 +332,11 @@ function HouseWorkspace({
       return;
     }
 
-    // Floor, table, and shelf items use tap-floor placement for now
+    if (placement.spot === 'shelf' && placement.roomId === LIVING_ROOM_ID) {
+      return;
+    }
+
+    // Shelf items snap to open display shelf slots; floor & table items use tap-floor placement
     setPendingPlacement(placement);
     navigateToRoom(placement.roomId);
   };
@@ -523,6 +540,43 @@ function HouseWorkspace({
       createdAtIso: new Date().toISOString(),
     };
 
+    try {
+      const storageKey = getScopedName('aangan_chat_messages_v2');
+      const raw = window.localStorage.getItem(storageKey);
+      const existing = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+      const nextList = Array.isArray(existing)
+        ? [...existing, nextMessage].slice(-50)
+        : [nextMessage];
+      window.localStorage.setItem(storageKey, JSON.stringify(nextList));
+    } catch {
+      // Ignore storage quota issues in demo mode
+    }
+    setDemoChatVersion((prev) => prev + 1);
+  };
+
+  const handleSendGift = async (member: FamilyMember, giftType: GiftType, note: string) => {
+    const trimmedNote = note.trim().slice(0, 120);
+    if (onSendGift) {
+      await onSendGift({
+        memberId: member.id,
+        giftType,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      });
+      return;
+    }
+
+    const giftOption = getGiftOption(giftType);
+    const messageText = trimmedNote || giftOption.sentLabel;
+    const nextMessage: ChatMessage = {
+      id: `gift-${Date.now()}`,
+      threadId: member.id,
+      recipientLabel: member.name,
+      originalText: messageText,
+      translatedText: messageText,
+      targetLanguageCode: member.defaultLanguageCode,
+      giftType,
+      createdAtIso: new Date().toISOString(),
+    };
     try {
       const storageKey = getScopedName('aangan_chat_messages_v2');
       const raw = window.localStorage.getItem(storageKey);
@@ -762,6 +816,11 @@ function HouseWorkspace({
                 ? pendingPlacement.name
                 : null
             }
+            pendingItemSpot={
+              pendingPlacement && pendingPlacement.roomId === effectiveRoomId
+                ? pendingPlacement.spot
+                : null
+            }
             onPlaceOnFloor={handlePlaceOnFloor}
             onCancelPlacement={() => setPendingPlacement(null)}
             onDeletePlacedItem={handleDeletePlacedItem}
@@ -788,7 +847,19 @@ function HouseWorkspace({
             onDismissBubble={handleDismissBubble}
             familyMembers={familyMembers}
             isOwner={isHouseOwner}
-            isDemo={mode === 'demo'}
+            isDemo={isDemoHouse}
+            showAmmaHint={isDemoHouse && activeRoomMember === null && !hasOwnMessage && hasAmmaMember}
+            onOpenAmmaHint={() => {
+              setChatMemberId('amma');
+              setSelectedMember(null);
+              setActiveNavTab('chat');
+            }}
+            onOpenChatForMember={(memberId) => {
+              setChatMemberId(memberId);
+              setSelectedMember(null);
+              setActiveNavTab('chat');
+            }}
+            onSendGift={handleSendGift}
             onSaveMember={handleSaveFamilyMember}
             onDeleteMember={handleDeleteFamilyMember}
           />
@@ -806,6 +877,7 @@ function HouseWorkspace({
                   members={familyMembers}
                   initialMemberId={chatMemberId}
                   chatSync={syncedChatAdapter}
+                  isDemo={isDemoHouse}
                   onVisitMemberRoom={(member) => {
                     setActiveNavTab('family');
                     setSelectedMember(member);
@@ -817,7 +889,7 @@ function HouseWorkspace({
                   members={familyMembers}
                   isOwner={isHouseOwner}
                   claimedMemberId={activeClaimedMemberId}
-                  showPhoneField={mode === 'account'}
+                  showPhoneField={!isDemoHouse}
                   onSelectMember={(member) => {
                     setSelectedMember(member);
                     setActiveRoomId(member.kind === 'pet' ? LIVING_ROOM_ID : member.id);
@@ -858,6 +930,7 @@ function HouseWorkspace({
       {voiceEnabled ? (
         <AskAanganModal
           isOpen={askAanganOpen}
+          isDemo={isDemoHouse}
           members={familyMembers}
           petNames={housePets.map((pet) => pet.name)}
           onClose={() => setAskAanganOpen(false)}
@@ -983,6 +1056,7 @@ function AccountWorkspace({
   const moveMyCharacter = useMutation(api.members.moveMyCharacter);
   const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
   const sendChatMessage = useMutation(api.chat.sendMessage);
+  const sendGiftMutation = useMutation(api.chat.sendGift);
   const ensureDefaultPet = useMutation(api.pets.ensureDefaultPet);
   const upsertPet = useMutation(api.pets.upsertPet);
   const deletePet = useMutation(api.pets.deletePet);
@@ -1060,6 +1134,7 @@ function AccountWorkspace({
         originalText: msg.originalText,
         translatedText: msg.translatedText,
         targetLanguageCode: msg.targetLanguageCode as SarvamLanguageCode,
+        ...(msg.giftType ? { giftType: msg.giftType } : {}),
         audioUrl: msg.audioUrl,
         createdAtIso: msg.createdAtIso,
       })),
@@ -1193,6 +1268,9 @@ function AccountWorkspace({
       syncedMemberAdapter={syncedAdapter}
       syncedChatAdapter={syncedChatAdapter}
       syncedPetAdapter={syncedPetAdapter}
+      onSendGift={async (input) => {
+        await sendGiftMutation(input);
+      }}
       onSignOut={onSignOut}
     />
   );
@@ -1200,7 +1278,7 @@ function AccountWorkspace({
 
 interface AccountSyncErrorBoundaryProps {
   children: ReactNode;
-  onTryDemo: () => void;
+  onTryDemo: () => Promise<string | null> | void;
   onSignOut: () => Promise<void>;
 }
 
@@ -1305,10 +1383,12 @@ class AccountSyncErrorBoundary extends Component<
               </button>
               <button
                 type="button"
-                onClick={this.props.onTryDemo}
+                onClick={() => {
+                  void this.props.onTryDemo();
+                }}
                 className="pixel-btn-surface w-full min-h-[40px] font-pixel-display text-[9px] cursor-pointer"
               >
-                TRY DEMO INSTEAD
+                TRY LIVE HOUSE INSTEAD
               </button>
               <button
                 type="button"
@@ -1333,7 +1413,8 @@ function ConvexGate() {
   const { hasChosenLanguage } = useI18n();
   const { isLoading, isAuthenticated } = useConvexAuth();
   const authToken = useAuthToken();
-  const { signOut } = useAuthActions();
+  const { setSession, signOut } = useAuthActions();
+  const startDemoHouse = useMutation(api.auth.startDemoHouse);
   const [demoMode, setDemoMode] = useState<boolean>(() => getStoredDemoModeFlag());
   const rawMyHouse = useQuery(api.houses.getMyHouse, isAuthenticated ? {} : 'skip');
   const lastHouseRef = useRef<
@@ -1354,10 +1435,20 @@ function ConvexGate() {
     ? undefined
     : (rawMyHouse ?? lastHouseRef.current ?? undefined);
 
-  const handleEnterDemo = () => {
-    lastHouseRef.current = null;
-    setStoredDemoModeFlag(true);
-    setDemoMode(true);
+  const handleEnterDemo = async (): Promise<string | null> => {
+    try {
+      const result = await startDemoHouse({});
+      if (result.status !== 'complete') {
+        return 'Daily demo house limit reached (50/day). Please try again tomorrow or sign up.';
+      }
+      lastHouseRef.current = null;
+      setStoredDemoModeFlag(false);
+      setDemoMode(false);
+      await setSession(result.tokens);
+      return null;
+    } catch {
+      return 'Could not open a live demo house right now. Please try again.';
+    }
   };
 
   const handleExitDemo = () => {
@@ -1405,6 +1496,8 @@ function ConvexGate() {
             inviteCode: myHouse.inviteCode,
             role: myHouse.role,
             username: myHouse.username,
+            isDemo: myHouse.isDemo,
+            demoSarvamCalls: myHouse.demoSarvamCalls,
           }}
           onSignOut={handleSignOut}
         />

@@ -5,6 +5,27 @@ export const FAMILY_GROUP_NAME = 'Family Group';
 
 export type ChatThreadId = typeof FAMILY_GROUP_ID | string;
 
+export type GiftType = 'flower' | 'sweets' | 'diya' | 'heart';
+
+export const MAX_GIFT_NOTE_LENGTH = 120;
+
+export interface GiftOption {
+  type: GiftType;
+  label: string;
+  sentLabel: string;
+}
+
+export const GIFT_OPTIONS: readonly GiftOption[] = [
+  { type: 'flower', label: 'Flower', sentLabel: 'Sent a flower' },
+  { type: 'sweets', label: 'Sweets', sentLabel: 'Sent sweets' },
+  { type: 'diya', label: 'Diya', sentLabel: 'Sent a diya' },
+  { type: 'heart', label: 'Heart', sentLabel: 'Sent a heart' },
+];
+
+export function getGiftOption(giftType: GiftType): GiftOption {
+  return GIFT_OPTIONS.find((item) => item.type === giftType) ?? GIFT_OPTIONS[0];
+}
+
 export interface ChatMessage {
   id: string;
   threadId: ChatThreadId;
@@ -15,6 +36,7 @@ export interface ChatMessage {
   originalText: string;
   translatedText: string;
   targetLanguageCode: SarvamLanguageCode;
+  giftType?: GiftType;
   audioBase64?: string;
   audioUrl?: string | null;
   createdAtIso: string;

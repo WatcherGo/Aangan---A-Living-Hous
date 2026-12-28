@@ -318,7 +318,7 @@ export const getHouseState = query({
         defaultLanguageCode: doc.defaultLanguageCode,
         voiceSpeaker: doc.voiceSpeaker,
         ...(doc.roomColors ? { roomColors: doc.roomColors } : {}),
-        ...(doc.phoneNumber ? { phoneNumber: doc.phoneNumber } : {}),
+        ...(!houseCtx.house.isDemo && doc.phoneNumber ? { phoneNumber: doc.phoneNumber } : {}),
       })),
       avatars: avatarDocs
         .filter((doc) => validMemberIds.has(doc.memberId))
@@ -370,7 +370,7 @@ export const completeHouseOnboarding = mutation({
     seeded: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { houseId, membership } = await requireHouseMember(ctx);
+    const { houseId, house, membership } = await requireHouseMember(ctx);
     if (membership.role !== 'owner') {
       throw new ConvexError('Only the house owner can set up initial family members.');
     }
@@ -393,6 +393,9 @@ export const completeHouseOnboarding = mutation({
 
     for (const entry of args.entries) {
       const { phonePatch, ...memberFields } = sanitizeMemberInput(entry.member);
+      if (house.isDemo && phonePatch.provided && phonePatch.value) {
+        throw new ConvexError('Phone numbers are disabled in demo houses.');
+      }
       if (seenIds.has(memberFields.memberId)) {
         continue;
       }
@@ -486,8 +489,11 @@ export const saveAndClaimMember = mutation({
   },
   returns: v.string(),
   handler: async (ctx, args) => {
-    const { houseId, membership } = await requireHouseMember(ctx);
+    const { houseId, house, membership } = await requireHouseMember(ctx);
     const { phonePatch: newPhonePatch, ...cleanMember } = sanitizeMemberInput(args.member);
+    if (house.isDemo && newPhonePatch.provided && newPhonePatch.value) {
+      throw new ConvexError('Phone numbers are disabled in demo houses.');
+    }
     const cleanTraits = sanitizeTraitsInput(args.traits);
     const isOwner = membership.role === 'owner';
     const now = Date.now();
@@ -582,9 +588,12 @@ export const upsertMember = mutation({
   },
   returns: memberInputValidator,
   handler: async (ctx, args) => {
-    const { houseId, membership } = await requireHouseMember(ctx);
+    const { houseId, house, membership } = await requireHouseMember(ctx);
     const isOwner = membership.role === 'owner';
     const { phonePatch, ...clean } = sanitizeMemberInput(args.member);
+    if (house.isDemo && phonePatch.provided && phonePatch.value) {
+      throw new ConvexError('Phone numbers are disabled in demo houses.');
+    }
     const now = Date.now();
 
     const existing = await ctx.db

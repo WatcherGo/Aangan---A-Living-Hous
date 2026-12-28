@@ -30,6 +30,7 @@ export default defineSchema({
   users: defineTable({
     username: v.string(),
     createdAt: v.number(),
+    isDemo: v.optional(v.boolean()),
   }),
   houses: defineTable({
     name: v.string(),
@@ -37,7 +38,14 @@ export default defineSchema({
     createdBy: v.id('users'),
     createdAt: v.number(),
     petsInitialized: v.optional(v.boolean()),
+    isDemo: v.optional(v.boolean()),
+    demoSarvamCalls: v.optional(v.number()),
   }).index('by_inviteCode', ['inviteCode']),
+  demoDailyLimits: defineTable({
+    dayKey: v.string(),
+    housesCreated: v.number(),
+    sarvamCalls: v.number(),
+  }).index('by_dayKey', ['dayKey']),
   houseMembers: defineTable({
     houseId: v.id('houses'),
     userId: v.id('users'),
@@ -83,7 +91,15 @@ export default defineSchema({
     translatedText: v.string(),
     targetLanguageCode: v.string(),
     speaker: v.union(v.literal('priya'), v.literal('shubh')),
-    audioStorageId: v.id('_storage'),
+    giftType: v.optional(
+      v.union(
+        v.literal('flower'),
+        v.literal('sweets'),
+        v.literal('diya'),
+        v.literal('heart'),
+      ),
+    ),
+    audioStorageId: v.optional(v.id('_storage')),
     createdAt: v.number(),
   })
     .index('by_houseId_createdAt', ['houseId', 'createdAt'])

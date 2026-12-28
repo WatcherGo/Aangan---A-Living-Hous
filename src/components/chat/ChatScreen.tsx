@@ -45,6 +45,7 @@ interface ChatScreenProps {
   members: FamilyMember[];
   initialMemberId?: string | null;
   chatSync?: ChatSyncAdapter;
+  isDemo?: boolean;
   onVisitMemberRoom: (member: FamilyMember) => void;
 }
 
@@ -65,6 +66,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   members,
   initialMemberId,
   chatSync,
+  isDemo = false,
   onVisitMemberRoom,
 }) => {
   const { t } = useI18n();
@@ -523,7 +525,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 type="text"
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
-                maxLength={1000}
+                maxLength={isDemo ? 240 : 1000}
                 disabled={sending || transcribing}
                 placeholder={
                   recording

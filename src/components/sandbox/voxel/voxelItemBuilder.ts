@@ -5,6 +5,7 @@ const MAX_VOXEL_DIM = 48;
 const ALPHA_THRESHOLD = 28;
 const FLOOR_TARGET_MAX_SIZE = 1.08;
 const WALL_TARGET_MAX_SIZE = 1.22;
+const SHELF_TARGET_MAX_SIZE = 0.44;
 
 const _matrix = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -169,7 +170,9 @@ export async function buildVoxelItemMesh(
       ? options.targetSize
       : isWall
         ? WALL_TARGET_MAX_SIZE
-        : FLOOR_TARGET_MAX_SIZE;
+        : spot === 'shelf'
+          ? SHELF_TARGET_MAX_SIZE
+          : FLOOR_TARGET_MAX_SIZE;
   const voxelSize = targetMax / Math.max(cropW, cropH);
   // Chunky depth makes the item read as a solid 3D voxel object
   const depth = isWall ? voxelSize * 3.0 : Math.max(voxelSize * 5.0, targetMax * 0.18);

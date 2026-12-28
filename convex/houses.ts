@@ -25,6 +25,8 @@ export const getMyHouse = query({
       inviteCode: v.string(),
       role: v.union(v.literal('owner'), v.literal('member')),
       username: v.union(v.null(), v.string()),
+      isDemo: v.boolean(),
+      demoSarvamCalls: v.number(),
     }),
   ),
   handler: async (ctx) => {
@@ -54,6 +56,8 @@ export const getMyHouse = query({
       inviteCode: house.inviteCode,
       role: membership.role,
       username: user?.username ?? null,
+      isDemo: Boolean(house.isDemo),
+      demoSarvamCalls: house.demoSarvamCalls ?? 0,
     };
   },
 });
@@ -156,6 +160,9 @@ export const joinHouse = mutation({
 
     if (!house) {
       throw new ConvexError('No house found for that invite code.');
+    }
+    if (house.isDemo) {
+      throw new ConvexError('Demo houses are private to one visitor.');
     }
 
     const existingMembership = await ctx.db

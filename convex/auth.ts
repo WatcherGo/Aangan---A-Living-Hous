@@ -1,6 +1,5 @@
 import type {
   FunctionReference_future,
-  GenericDataModel,
   GenericMutationCtx,
   RegisteredMutation,
   ReturnValueForOptionalValidator,
@@ -8,7 +7,9 @@ import type {
 import { ConvexError, GenericId, ObjectType, PropertyValidators, Validator, v } from 'convex/values';
 import { setupConvexAuth } from '@convex-dev/auth/server';
 import { components, internal } from './_generated/api';
+import type { DataModel, Id } from './_generated/dataModel';
 import { isCommonPassword } from './commonPasswords';
+import { reserveDailyDemoHouseSlot } from './demoLimits';
 
 const MAX_EMAIL_LENGTH = 100;
 const MIN_PASSWORD_LENGTH = 8;
@@ -70,11 +71,12 @@ const vSignInResult = v.union(
 );
 
 type AuthProfile = { username: string };
+type DemoProfile = { label: string };
 
-type BoundAuthCtx = GenericMutationCtx<GenericDataModel> & {
+type BoundAuthCtx<TProfile extends object = AuthProfile> = GenericMutationCtx<DataModel> & {
   convexAuth: {
     completeSignUp: (args: {
-      profile: AuthProfile;
+      profile: TProfile;
       authenticatedBy: object;
     }) => Promise<{
       accessToken: string;
@@ -84,7 +86,7 @@ type BoundAuthCtx = GenericMutationCtx<GenericDataModel> & {
     }>;
     completeSignIn: (args: {
       userId: string;
-      profile: AuthProfile;
+      profile: TProfile;
       authenticatedBy: object;
     }) => Promise<{
       accessToken: string;
@@ -95,25 +97,36 @@ type BoundAuthCtx = GenericMutationCtx<GenericDataModel> & {
   };
 };
 
+type BoundAuthMutation<TProfile extends object> = <
+  ArgsValidator extends PropertyValidators,
+  ReturnsValidator extends PropertyValidators | Validator<unknown, 'required', string> | void,
+  ReturnValue extends ReturnValueForOptionalValidator<ReturnsValidator> = ReturnValueForOptionalValidator<ReturnsValidator>,
+>(fn: {
+  args: ArgsValidator;
+  returns?: ReturnsValidator;
+  handler: (ctx: BoundAuthCtx<TProfile>, args: ObjectType<ArgsValidator>) => ReturnValue;
+}) => RegisteredMutation<'public', ObjectType<ArgsValidator>, ReturnValue>;
+
 type AuthWithBind = ReturnType<typeof setupConvexAuth<'users'>> & {
-  bindMethod: (options: {
-    name: 'usernamePassword';
-    createUser: FunctionReference_future<
-      'mutation',
-      'internal',
-      { method: { name: 'usernamePassword'; profile: AuthProfile } },
-      GenericId<'users'>
-    >;
-  }) => {
-    authMutation: <
-      ArgsValidator extends PropertyValidators,
-      ReturnsValidator extends PropertyValidators | Validator<unknown, 'required', string> | void,
-      ReturnValue extends ReturnValueForOptionalValidator<ReturnsValidator> = ReturnValueForOptionalValidator<ReturnsValidator>,
-    >(fn: {
-      args: ArgsValidator;
-      returns?: ReturnsValidator;
-      handler: (ctx: BoundAuthCtx, args: ObjectType<ArgsValidator>) => ReturnValue;
-    }) => RegisteredMutation<'public', ObjectType<ArgsValidator>, ReturnValue>;
+  bindMethod: {
+    (options: {
+      name: 'usernamePassword';
+      createUser: FunctionReference_future<
+        'mutation',
+        'internal',
+        { method: { name: 'usernamePassword'; profile: AuthProfile } },
+        GenericId<'users'>
+      >;
+    }): { authMutation: BoundAuthMutation<AuthProfile> };
+    (options: {
+      name: 'demoHouse';
+      createUser: FunctionReference_future<
+        'mutation',
+        'internal',
+        { method: { name: 'demoHouse'; profile: DemoProfile } },
+        GenericId<'users'>
+      >;
+    }): { authMutation: BoundAuthMutation<DemoProfile> };
   };
 };
 
@@ -151,10 +164,10 @@ function validatePasswordInput(password: string) {
 const auth = setupConvexAuth({ component: components.auth });
 export const { signOut, refreshSession, isAuthenticated } = auth;
 
-const { authMutation } = (auth as AuthWithBind).bindMethod({
+const authMutation: BoundAuthMutation<AuthProfile> = (auth as AuthWithBind).bindMethod({
   name: 'usernamePassword',
   createUser: internal.users.createUserPassword,
-});
+}).authMutation;
 
 export const signUpWithUsernamePassword = authMutation({
   args: {
@@ -162,7 +175,7 @@ export const signUpWithUsernamePassword = authMutation({
     password: v.string(),
   },
   returns: vSignUpResult,
-  handler: async (ctx, { username, password }) => {
+  handler: async (ctx: BoundAuthCtx<AuthProfile>, { username, password }: { username: string; password: string }) => {
     const email = username.trim().toLowerCase();
     const emailError = validateEmailInput(email);
     if (emailError !== null) {
@@ -220,7 +233,7 @@ export const signInWithUsernamePassword = authMutation({
     password: v.string(),
   },
   returns: vSignInResult,
-  handler: async (ctx, { username, password }) => {
+  handler: async (ctx: BoundAuthCtx<AuthProfile>, { username, password }: { username: string; password: string }) => {
     const email = username.trim().toLowerCase();
     if ([...email.normalize('NFC')].length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
       return {
@@ -252,6 +265,228 @@ export const signInWithUsernamePassword = authMutation({
       profile: { username: email },
       authenticatedBy: components.authPassword,
     });
+    return { status: 'complete' as const, tokens };
+  },
+});
+
+const DEMO_INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateDemoInviteCode(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let code = 'DM';
+  for (let i = 0; i < 6; i++) {
+    code += DEMO_INVITE_ALPHABET[bytes[i] % DEMO_INVITE_ALPHABET.length];
+  }
+  return code;
+}
+
+const DEMO_SAMPLE_MEMBERS = [
+  {
+    memberId: 'amma',
+    name: 'Amma',
+    relation: 'Mother',
+    badgeColor: '#D9822B',
+    kind: 'human' as const,
+    defaultLanguageCode: 'ta-IN',
+    voiceSpeaker: 'priya' as const,
+    roomColors: {
+      wall: '#F2E5C6',
+      wallCap: '#DDD0AE',
+      rugBorder: '#9A2E22',
+      rugCenter: '#D9822B',
+      rugSolid: '#C97B2A',
+      rugCheckerAlt: '#9A2E22',
+    },
+  },
+  {
+    memberId: 'appa',
+    name: 'Appa',
+    relation: 'Father',
+    badgeColor: '#3D6B8E',
+    kind: 'human' as const,
+    defaultLanguageCode: 'hi-IN',
+    voiceSpeaker: 'shubh' as const,
+    roomColors: {
+      wall: '#D0DCE5',
+      wallCap: '#B8C7D3',
+      rugBorder: '#26435C',
+      rugCenter: '#4E7B9C',
+      rugSolid: '#3D6B8E',
+      rugCheckerAlt: '#26435C',
+    },
+  },
+  {
+    memberId: 'aarav',
+    name: 'Aarav',
+    relation: 'Brother',
+    badgeColor: '#4D9B8E',
+    kind: 'human' as const,
+    defaultLanguageCode: 'en-IN',
+    voiceSpeaker: 'shubh' as const,
+    roomColors: {
+      wall: '#CEE0D1',
+      wallCap: '#B5CBB8',
+      rugBorder: '#2A635C',
+      rugCenter: '#5A9E93',
+      rugSolid: '#4D9B8E',
+      rugCheckerAlt: '#2A635C',
+    },
+  },
+  {
+    memberId: 'diya',
+    name: 'Diya',
+    relation: 'Sister',
+    badgeColor: '#C65A45',
+    kind: 'human' as const,
+    defaultLanguageCode: 'te-IN',
+    voiceSpeaker: 'priya' as const,
+    roomColors: {
+      wall: '#F0D4C8',
+      wallCap: '#DBBCAF',
+      rugBorder: '#7D3B56',
+      rugCenter: '#C46F84',
+      rugSolid: '#A8556B',
+      rugCheckerAlt: '#7D3B56',
+    },
+  },
+  {
+    memberId: 'dadi',
+    name: 'Dadi',
+    relation: 'Grandmother',
+    badgeColor: '#B58939',
+    kind: 'human' as const,
+    defaultLanguageCode: 'gu-IN',
+    voiceSpeaker: 'priya' as const,
+    roomColors: {
+      wall: '#E6DCC8',
+      wallCap: '#D0C4AC',
+      rugBorder: '#5B673D',
+      rugCenter: '#B58939',
+      rugSolid: '#7B8451',
+      rugCheckerAlt: '#5B673D',
+    },
+  },
+];
+
+const vStartDemoResult = v.union(
+  vSignInComplete,
+  v.object({
+    status: v.literal('error'),
+    error: v.literal('DAILY_DEMO_LIMIT'),
+  }),
+);
+
+const demoAuthMutation: BoundAuthMutation<DemoProfile> = (auth as AuthWithBind).bindMethod({
+  name: 'demoHouse',
+  createUser: internal.users.createDemoUser,
+}).authMutation;
+
+export const startDemoHouse = demoAuthMutation({
+  args: {},
+  returns: vStartDemoResult,
+  handler: async (ctx: BoundAuthCtx<DemoProfile>) => {
+    const allowed = await reserveDailyDemoHouseSlot(ctx);
+    if (!allowed) {
+      return {
+        status: 'error' as const,
+        error: 'DAILY_DEMO_LIMIT' as const,
+      };
+    }
+
+    let inviteCode = '';
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const candidate = generateDemoInviteCode();
+      const collision = await ctx.db
+        .query('houses')
+        .withIndex('by_inviteCode', (q) => q.eq('inviteCode', candidate))
+        .first();
+      if (!collision) {
+        inviteCode = candidate;
+        break;
+      }
+    }
+    if (!inviteCode) {
+      throw new ConvexError('Could not prepare a demo house. Please try again.');
+    }
+
+    const tokens = await ctx.convexAuth.completeSignUp({
+      profile: { label: 'demo-visitor' },
+      authenticatedBy: components.auth,
+    });
+    const userId = tokens.userId as Id<'users'>;
+    const now = Date.now();
+
+    const houseId = await ctx.db.insert('houses', {
+      name: 'Demo Courtyard',
+      inviteCode,
+      createdBy: userId,
+      createdAt: now,
+      petsInitialized: true,
+      isDemo: true,
+      demoSarvamCalls: 0,
+    });
+
+    await ctx.db.insert('houseMembers', {
+      houseId,
+      userId,
+      role: 'owner',
+      claimedMemberId: 'aarav',
+      joinedAt: now,
+    });
+
+    for (const member of DEMO_SAMPLE_MEMBERS) {
+      await ctx.db.insert('familyMembers', {
+        houseId,
+        ...member,
+        updatedAt: now,
+      });
+    }
+
+    await ctx.db.insert('housePets', {
+      houseId,
+      petId: 'default-dog',
+      name: 'Pixi',
+      species: 'dog',
+      look: {
+        coat: 'apricot',
+        ears: 'floppy',
+        tail: 'curved',
+        collar: 'red',
+        size: 'medium',
+      },
+      updatedAt: now,
+    });
+
+    // Two sample messages (no phone numbers, no dummy audio storage files)
+    await ctx.db.insert('chatMessages', {
+      houseId,
+      threadId: 'amma',
+      senderUserId: userId,
+      senderMemberId: 'amma',
+      senderName: 'Amma',
+      recipientLabel: 'Aarav',
+      originalText: 'Did you have lunch? Message me when you reach home.',
+      translatedText: 'சாப்பிட்டீர்களா? வீட்டுக்கு வந்ததும் தகவல் அனுப்புங்கள்.',
+      targetLanguageCode: 'ta-IN',
+      speaker: 'priya',
+      createdAt: now - 120_000,
+    });
+
+    await ctx.db.insert('chatMessages', {
+      houseId,
+      threadId: 'family-group',
+      senderUserId: userId,
+      senderMemberId: 'appa',
+      senderName: 'Appa',
+      recipientLabel: 'Family Group',
+      originalText: 'Evening tea at 6 pm in the courtyard today.',
+      translatedText: 'आज शाम 6 बजे आंगन में चाय होगी।',
+      targetLanguageCode: 'hi-IN',
+      speaker: 'shubh',
+      createdAt: now - 60_000,
+    });
+
     return { status: 'complete' as const, tokens };
   },
 });

@@ -25,7 +25,8 @@ import {
   RoomCharacter,
   RoomColorOverrides,
 } from '../../types/family';
-import { ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
+import { GiftType } from '../../types/chat';
+import { ItemSpot, ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
 import {
   DEFAULT_HOUSE_PET,
   HousePet,
@@ -52,6 +53,7 @@ import {
 import { MultiPetActionType } from './voxel/voxelMultiPetSim';
 import { AvatarSetupPanel } from './AvatarSetupPanel';
 import { ItemStoryPanel } from './ItemStoryPanel';
+import { MemberActionMenu } from './MemberActionMenu';
 import { RoomPhoneModal } from './RoomPhoneModal';
 import { RoomSpeechBubbles, SpeechBubbleItem } from './RoomSpeechBubbles';
 
@@ -100,6 +102,7 @@ interface SandboxGameScreenProps {
   onBackFromPersonalRoom?: () => void;
   placedItems?: PlacedRoomItem[];
   pendingItemName?: string | null;
+  pendingItemSpot?: ItemSpot | null;
   onPlaceOnFloor?: (x: number, y: number, z: number) => void;
   onCancelPlacement?: () => void;
   onDeletePlacedItem?: (id: string) => void;
@@ -116,6 +119,10 @@ interface SandboxGameScreenProps {
   familyMembers?: FamilyMember[];
   isOwner?: boolean;
   isDemo?: boolean;
+  showAmmaHint?: boolean;
+  onOpenAmmaHint?: () => void;
+  onOpenChatForMember?: (memberId: string) => void;
+  onSendGift?: (member: FamilyMember, giftType: GiftType, note: string) => Promise<void>;
   onSaveMember?: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
   onDeleteMember?: (memberId: string) => Promise<void> | void;
 }
@@ -140,6 +147,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onBackFromPersonalRoom,
   placedItems = [],
   pendingItemName = null,
+  pendingItemSpot = null,
   onPlaceOnFloor,
   onCancelPlacement,
   onDeletePlacedItem,
@@ -156,6 +164,10 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   familyMembers = [],
   isOwner = false,
   isDemo = false,
+  showAmmaHint = false,
+  onOpenAmmaHint,
+  onOpenChatForMember,
+  onSendGift,
   onSaveMember,
   onDeleteMember,
 }) => {
@@ -171,7 +183,28 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [movingHere, setMovingHere] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phoneEditMember, setPhoneEditMember] = useState<FamilyMember | null>(null);
+  const [zoomFocusLabel, setZoomFocusLabel] = useState<string | null>(null);
+  const [ammaHintHidden, setAmmaHintHidden] = useState(false);
+  const [selectedMenuMemberId, setSelectedMenuMemberId] = useState<string | null>(null);
+  const [memberWaveEvent, setMemberWaveEvent] = useState<{ memberId: string; nonce: number } | null>(null);
+  const memberWaveNonceRef = useRef(0);
+  const memberMenuElementRef = useRef<HTMLDivElement | null>(null);
+  const [giftNotice, setGiftNotice] = useState<string | null>(null);
+  const giftNoticeTimerRef = useRef<number | null>(null);
   const bubbleElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  useEffect(() => {
+    setZoomFocusLabel(null);
+    setSelectedMenuMemberId(null);
+  }, [effectiveRoomKey]);
+
+  useEffect(() => {
+    return () => {
+      if (giftNoticeTimerRef.current !== null) {
+        window.clearTimeout(giftNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   const livingRoomPets = useMemo<HousePet[]>(() => {
     if (pets && pets.length > 0) {
@@ -384,6 +417,38 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
     [effectiveRoomCharacters],
   );
 
+  const selectedMenuMember = useMemo(() => {
+    if (!selectedMenuMemberId || pendingItemName || avatarPanelOpen || phoneModalOpen) {
+      return null;
+    }
+    if (claimedMemberId !== null && selectedMenuMemberId === claimedMemberId) {
+      return null;
+    }
+    if (!inRoomMemberIds.has(selectedMenuMemberId)) {
+      return null;
+    }
+    return familyMembers.find((member) => member.id === selectedMenuMemberId) ?? null;
+  }, [
+    selectedMenuMemberId,
+    pendingItemName,
+    avatarPanelOpen,
+    phoneModalOpen,
+    claimedMemberId,
+    inRoomMemberIds,
+    familyMembers,
+  ]);
+
+  const showGiftNotice = (text: string) => {
+    setGiftNotice(text);
+    if (giftNoticeTimerRef.current !== null) {
+      window.clearTimeout(giftNoticeTimerRef.current);
+    }
+    giftNoticeTimerRef.current = window.setTimeout(() => {
+      setGiftNotice(null);
+      giftNoticeTimerRef.current = null;
+    }, 2400);
+  };
+
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
       {/* Edge-to-Edge 3D Voxel Diorama Room */}
@@ -409,6 +474,17 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                 }
               : undefined
           }
+          selectedMemberId={selectedMenuMember?.id ?? null}
+          onSelectOtherMember={(memberId) => {
+            if (memberId) {
+              setSelectedItemId(null);
+              setItemsPanelOpen(false);
+              setSelectedPetId(null);
+            }
+            setSelectedMenuMemberId(memberId);
+          }}
+          memberWaveEvent={memberWaveEvent}
+          memberMenuElementRef={memberMenuElementRef}
           pets={isMemberRoom ? undefined : livingRoomPets}
           selectedPetId={isMemberRoom ? null : selectedPetId}
           petActionEvent={isMemberRoom ? null : petActionEvent}
@@ -419,6 +495,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                   if (petId) {
                     setSelectedItemId(null);
                     setItemsPanelOpen(false);
+                    setSelectedMenuMemberId(null);
                   }
                   setSelectedPetId(petId);
                 }
@@ -430,16 +507,26 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           onWeatherChange={setWeatherMode}
           onToggleLampFromRoom={handleToggleLampFromRoom}
           onCycleWeatherFromRoom={handleCycleWeatherFromRoom}
-          onOpenPhone={isMemberRoom ? undefined : () => setPhoneModalOpen(true)}
+          onOpenPhone={
+            isMemberRoom
+              ? undefined
+              : () => {
+                  setSelectedMenuMemberId(null);
+                  setPhoneModalOpen(true);
+                }
+          }
           onHabitEvent={isMemberRoom ? undefined : logHabit}
           placedItems={placedItems}
           placementActive={Boolean(pendingItemName)}
+          placementSpot={pendingItemSpot}
           onPlaceOnFloor={onPlaceOnFloor}
           onSelectPlacedItem={(itemId) => {
             setItemsPanelOpen(false);
             setSelectedPetId(null);
+            setSelectedMenuMemberId(null);
             setSelectedItemId(itemId);
           }}
+          onFocusChange={setZoomFocusLabel}
           bubbleElementsRef={bubbleElementsRef}
         />
 
@@ -449,6 +536,56 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           bubbleElementsRef={bubbleElementsRef}
           onDismissBubble={onDismissBubble ?? (() => {})}
         />
+
+        {selectedMenuMember && onSendGift ? (
+          <MemberActionMenu
+            member={selectedMenuMember}
+            isDemo={isDemo}
+            canEditPhone={
+              !isDemo &&
+              Boolean(onSaveMember) &&
+              (isOwner || selectedMenuMember.id === claimedMemberId)
+            }
+            menuElementRef={memberMenuElementRef}
+            onMessage={(member) => {
+              setSelectedMenuMemberId(null);
+              if (onOpenChatForMember) {
+                onOpenChatForMember(member.id);
+              } else {
+                onOpenMemberChat?.();
+              }
+            }}
+            onAddNumber={(member) => {
+              setSelectedMenuMemberId(null);
+              if (!isDemo && onSaveMember) {
+                setPhoneEditMember(member);
+              }
+            }}
+            onSendGift={async (member, giftType, note) => {
+              await onSendGift(member, giftType, note);
+              showGiftNotice(`Sent ${giftType} to ${member.name}`);
+            }}
+            onWave={(member) => {
+              setSelectedMenuMemberId(null);
+              memberWaveNonceRef.current += 1;
+              setMemberWaveEvent({
+                memberId: member.id,
+                nonce: memberWaveNonceRef.current,
+              });
+            }}
+            onClose={() => setSelectedMenuMemberId(null)}
+          />
+        ) : null}
+
+        {giftNotice ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-[calc(max(10px,env(safe-area-inset-top))+92px)] left-1/2 -translate-x-1/2 z-30 bg-[#1d1b18] text-[#f6f2e8] border-2 border-[#f4b41b] px-3 py-1.5 font-pixel-display text-[8px] uppercase whitespace-nowrap shadow-[2px_2px_0_#1d1b18]"
+          >
+            {giftNotice}
+          </div>
+        ) : null}
 
         {/* Minimal Floating Top Bar */}
         <header className="absolute inset-x-0 top-0 z-20 pointer-events-none px-3 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-2">
@@ -553,16 +690,32 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           </div>
         ) : null}
 
-        {canGoHere ? (
-          <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-3 z-20">
-            <button
-              type="button"
-              disabled={movingHere}
-              onClick={handleGoHere}
-              className="pixel-btn-primary min-h-[36px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18]"
-            >
-              {movingHere ? 'MOVING...' : 'GO HERE'}
-            </button>
+        {canGoHere || (zoomFocusLabel && !pendingItemName && !avatarPanelOpen) ? (
+          <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-3 z-20 flex flex-col items-end gap-1.5">
+            {canGoHere ? (
+              <button
+                type="button"
+                disabled={movingHere}
+                onClick={handleGoHere}
+                className="pixel-btn-primary min-h-[36px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18]"
+              >
+                {movingHere ? 'MOVING...' : 'GO HERE'}
+              </button>
+            ) : null}
+            {zoomFocusLabel && !pendingItemName && !avatarPanelOpen ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setZoomFocusLabel(null);
+                  setResetViewNonce((n) => n + 1);
+                }}
+                className="pixel-btn-surface min-h-[36px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <PixelBackIcon className="w-3.5 h-3.5" />
+                <span>BACK TO ROOM</span>
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -570,7 +723,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         {pendingItemName ? (
           <div className="absolute bottom-3 inset-x-3 z-20 flex items-center justify-between gap-2 bg-[#f4b41b] border-2 border-[#1d1b18] px-2.5 py-2">
             <span className="font-pixel-display text-[8px] text-[#1d1b18] uppercase truncate">
-              TAP FLOOR TO PLACE: {pendingItemName}
+              {pendingItemSpot === 'shelf'
+                ? `TAP A SHELF SLOT: ${pendingItemName}`
+                : `TAP FLOOR TO PLACE: ${pendingItemName}`}
             </span>
             {onCancelPlacement ? (
               <button
@@ -709,6 +864,34 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               className="pixel-btn-surface min-h-[28px] px-2 font-pixel-display text-[7px] text-[#1d1b18] cursor-pointer"
             >
               {itemsPanelOpen ? 'HIDE' : `ITEMS (${placedItems.length})`}
+            </button>
+          </div>
+        ) : null}
+
+        {!isMemberRoom &&
+        showAmmaHint &&
+        onOpenAmmaHint &&
+        !ammaHintHidden &&
+        !pendingItemName &&
+        !avatarPanelOpen &&
+        !selectedItem &&
+        !selectedPet ? (
+          <div className="absolute bottom-3 left-3 z-20 flex items-center bg-[#f4b41b] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18]">
+            <button
+              type="button"
+              onClick={onOpenAmmaHint}
+              className="flex items-center gap-1.5 px-2.5 py-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer whitespace-nowrap"
+            >
+              <PixelChatNavIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Send Amma a message</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAmmaHintHidden(true)}
+              aria-label="Dismiss hint"
+              className="border-l-2 border-[#1d1b18] px-2 py-2 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer hover:bg-[#e5a610]"
+            >
+              X
             </button>
           </div>
         ) : null}

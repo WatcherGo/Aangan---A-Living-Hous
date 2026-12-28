@@ -438,7 +438,13 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
 
                 <div>
                   <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
-                    SPOT ({spot === 'wall' ? 'BACK WALL' : 'TAP FLOOR'})
+                    SPOT (
+                    {spot === 'wall'
+                      ? 'BACK WALL'
+                      : spot === 'shelf'
+                        ? 'ROOM SHELF'
+                        : 'TAP FLOOR'}
+                    )
                   </span>
                   <div className="grid grid-cols-4 gap-[2px] bg-[#1d1b18] p-[2px]">
                     {ITEM_SPOTS.map((option) => {
@@ -480,27 +486,39 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                 </button>
               </div>
 
-              {roomPickerOpen ? (
-                <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2 flex flex-col gap-2">
-                  <span className="font-pixel-display text-[8px] text-[#1d1b18]">
-                    {spot === 'wall'
-                      ? 'PICK A ROOM (MOUNTS ON BACK WALL)'
-                      : 'PICK A ROOM (THEN TAP FLOOR)'}
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {rooms.map((room) => (
-                      <button
-                        key={room.id}
-                        type="button"
-                        onClick={() => handlePickRoom(room.id)}
-                        className="pixel-btn-surface min-h-[38px] px-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer"
-                      >
-                        {room.label}
-                      </button>
-                    ))}
+              {roomPickerOpen ? (() => {
+                const eligibleRooms =
+                  spot === 'shelf' ? rooms.filter((r) => r.id !== 'living-room') : rooms;
+                return (
+                  <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2 flex flex-col gap-2">
+                    <span className="font-pixel-display text-[8px] text-[#1d1b18]">
+                      {spot === 'wall'
+                        ? 'PICK A ROOM (MOUNTS ON BACK WALL)'
+                        : spot === 'shelf'
+                          ? 'PICK A ROOM SHELF (NO HALL SHELF)'
+                          : 'PICK A ROOM (THEN TAP FLOOR)'}
+                    </span>
+                    {eligibleRooms.length === 0 ? (
+                      <p className="font-pixel-body text-lg text-[#575045] leading-snug">
+                        Add a family member room first to place items on a shelf.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {eligibleRooms.map((room) => (
+                          <button
+                            key={room.id}
+                            type="button"
+                            onClick={() => handlePickRoom(room.id)}
+                            className="pixel-btn-surface min-h-[38px] px-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer"
+                          >
+                            {room.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ) : null}
+                );
+              })() : null}
             </div>
           ) : null}
         </div>

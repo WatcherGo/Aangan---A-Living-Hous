@@ -74,6 +74,7 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   }, [item.id, item.story?.languageCode, stopAudio]);
 
   const { recording, transcribing, toggleRecording } = useVoiceRecorder({
+    maxDurationMs: 25000,
     onTranscribed: (result) => {
       setErrorMessage(null);
       setTranslatedText(null);

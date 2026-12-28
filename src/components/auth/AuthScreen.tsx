@@ -9,7 +9,7 @@ import { api } from '../../../convex/_generated/api';
 import { I18nKey, I18nVars, useI18n } from '../../i18n/I18nContext';
 
 interface AuthScreenProps {
-  onTryDemo: () => void;
+  onTryDemo: () => Promise<string | null> | void;
 }
 
 type AuthMode = 'signin' | 'signup';
@@ -73,8 +73,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [demoPending, setDemoPending] = useState(false);
 
-  const pending = signInPending || signUpPending;
+  const pending = signInPending || signUpPending || demoPending;
+
+  const handleTryDemoClick = async () => {
+    if (pending) return;
+    setErrorMsg(null);
+    setDemoPending(true);
+    try {
+      const err = await onTryDemo();
+      if (typeof err === 'string' && err) {
+        setErrorMsg(err);
+      }
+    } catch {
+      setErrorMsg('Could not open a live demo house right now. Please try again.');
+    } finally {
+      setDemoPending(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,10 +244,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
           <button
             type="button"
             disabled={pending}
-            onClick={onTryDemo}
-            className="pixel-btn-surface w-full min-h-[42px] px-3 py-2 font-pixel-display text-[10px] leading-tight cursor-pointer"
+            onClick={handleTryDemoClick}
+            className="pixel-btn-surface w-full min-h-[42px] px-3 py-2 font-pixel-display text-[10px] leading-tight cursor-pointer disabled:opacity-60"
           >
-            {t('common.tryDemo')}
+            {demoPending ? t('common.entering') : t('common.tryDemo')}
           </button>
         </div>
       </div>

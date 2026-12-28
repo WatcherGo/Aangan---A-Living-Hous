@@ -870,3 +870,133 @@ export const PixelWhatsAppIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }
     <rect x="9" y="9" width="2" height="2" />
   </svg>
 );
+
+export const PixelGiftIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Bow */}
+    <rect x="4" y="1" width="3" height="2" />
+    <rect x="9" y="1" width="3" height="2" />
+    <rect x="6" y="3" width="4" height="1" />
+    {/* Lid */}
+    <rect x="2" y="4" width="12" height="3" />
+    {/* Box */}
+    <rect x="3" y="7" width="10" height="7" />
+    {/* Vertical ribbon cutout */}
+    <rect x="7" y="4" width="2" height="10" fill="#f6f2e8" />
+  </svg>
+);
+
+export const PixelWaveIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Motion lines */}
+    <rect x="1" y="3" width="1" height="3" />
+    <rect x="3" y="1" width="1" height="2" />
+    <rect x="13" y="2" width="1" height="3" />
+    {/* Fingers */}
+    <rect x="5" y="3" width="2" height="5" />
+    <rect x="7" y="2" width="2" height="6" />
+    <rect x="9" y="3" width="2" height="5" />
+    <rect x="11" y="5" width="2" height="4" />
+    {/* Thumb */}
+    <rect x="3" y="7" width="2" height="4" />
+    {/* Palm */}
+    <rect x="4" y="8" width="8" height="5" />
+    <rect x="5" y="13" width="6" height="1" />
+  </svg>
+);
+
+export const PixelFlowerIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Petals */}
+    <rect x="6" y="1" width="4" height="3" />
+    <rect x="2" y="4" width="4" height="4" />
+    <rect x="10" y="4" width="4" height="4" />
+    <rect x="4" y="7" width="3" height="3" />
+    <rect x="9" y="7" width="3" height="3" />
+    {/* Center */}
+    <rect x="6" y="4" width="4" height="4" fill="#f4b41b" />
+    {/* Stem & leaf */}
+    <rect x="7" y="10" width="2" height="5" />
+    <rect x="4" y="12" width="3" height="2" />
+    <rect x="9" y="11" width="3" height="2" />
+  </svg>
+);
+
+export const PixelSweetsIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Stacked ladoos / mithai */}
+    <rect x="6" y="2" width="4" height="4" />
+    <rect x="3" y="6" width="4" height="4" />
+    <rect x="9" y="6" width="4" height="4" />
+    <rect x="7" y="3" width="1" height="1" fill="#f6f2e8" />
+    <rect x="4" y="7" width="1" height="1" fill="#f6f2e8" />
+    <rect x="10" y="7" width="1" height="1" fill="#f6f2e8" />
+    {/* Plate */}
+    <rect x="1" y="11" width="14" height="2" />
+    <rect x="3" y="13" width="10" height="1" />
+  </svg>
+);
+
+export const PixelDiyaIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Flame */}
+    <rect x="7" y="1" width="2" height="2" fill="#f4b41b" />
+    <rect x="6" y="3" width="4" height="4" fill="#e67e22" />
+    <rect x="7" y="4" width="2" height="2" fill="#fff6d0" />
+    {/* Wick */}
+    <rect x="7" y="7" width="2" height="1" />
+    {/* Clay lamp bowl */}
+    <rect x="2" y="8" width="12" height="2" />
+    <rect x="3" y="10" width="10" height="2" />
+    <rect x="5" y="12" width="6" height="2" />
+  </svg>
+);
+
+export const PixelHeartIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    <rect x="3" y="3" width="4" height="2" />
+    <rect x="9" y="3" width="4" height="2" />
+    <rect x="2" y="5" width="12" height="3" />
+    <rect x="3" y="8" width="10" height="2" />
+    <rect x="5" y="10" width="6" height="2" />
+    <rect x="7" y="12" width="2" height="2" />
+    <rect x="4" y="5" width="1" height="1" fill="#f6f2e8" />
+  </svg>
+);
+

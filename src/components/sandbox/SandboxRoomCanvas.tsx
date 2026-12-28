@@ -16,7 +16,7 @@ import {
   RoomCharacter,
   RoomColorOverrides,
 } from '../../types/family';
-import { PlacedRoomItem } from '../../types/itemCapture';
+import { ItemSpot, PlacedRoomItem } from '../../types/itemCapture';
 import {
   DEFAULT_HOUSE_PET,
   EnergyStyle,
@@ -34,6 +34,12 @@ import {
   MultiPetActionType,
 } from './voxel/voxelMultiPetSim';
 import { createVoxelEffects } from './voxel/voxelParticles';
+import {
+  makeShelfSlotKey,
+  SHELF_FOCUS_Y,
+  SHELF_ORIGIN_X,
+  SHELF_ORIGIN_Z,
+} from './voxel/voxelDisplayShelf';
 import { clampToOpenFloor, getFloorHeightAt } from './voxel/voxelRoomBounds';
 import { buildVoxelRoom } from './voxel/voxelRoomBuilder';
 
@@ -62,6 +68,10 @@ interface SandboxRoomCanvasProps {
   roomCharacters?: RoomCharacter[];
   claimedMemberId?: string | null;
   onMoveClaimedCharacter?: (x: number, z: number) => void;
+  selectedMemberId?: string | null;
+  onSelectOtherMember?: (memberId: string | null) => void;
+  memberWaveEvent?: { memberId: string; nonce: number } | null;
+  memberMenuElementRef?: React.MutableRefObject<HTMLDivElement | null>;
   bubbleElementsRef?: React.MutableRefObject<Map<string, HTMLButtonElement>>;
   pets?: HousePet[];
   selectedPetId?: string | null;
@@ -84,8 +94,10 @@ interface SandboxRoomCanvasProps {
   ) => void;
   placedItems?: PlacedRoomItem[];
   placementActive?: boolean;
+  placementSpot?: ItemSpot | null;
   onPlaceOnFloor?: (x: number, y: number, z: number) => void;
   onSelectPlacedItem?: (itemId: string) => void;
+  onFocusChange?: (label: string | null) => void;
 }
 
 type DayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -213,6 +225,10 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   roomCharacters = [],
   claimedMemberId = null,
   onMoveClaimedCharacter,
+  selectedMemberId = null,
+  onSelectOtherMember,
+  memberWaveEvent = null,
+  memberMenuElementRef,
   bubbleElementsRef,
   pets = DEFAULT_PETS_LIST,
   selectedPetId = null,
@@ -229,8 +245,10 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   onHabitEvent,
   placedItems = [],
   placementActive = false,
+  placementSpot = null,
   onPlaceOnFloor,
   onSelectPlacedItem,
+  onFocusChange,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -292,11 +310,17 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   const placementActiveRef = useRef<boolean>(placementActive);
   placementActiveRef.current = placementActive;
 
+  const placementSpotRef = useRef<ItemSpot | null>(placementSpot);
+  placementSpotRef.current = placementSpot;
+
   const onPlaceOnFloorRef = useRef(onPlaceOnFloor);
   onPlaceOnFloorRef.current = onPlaceOnFloor;
 
   const onSelectPlacedItemRef = useRef(onSelectPlacedItem);
   onSelectPlacedItemRef.current = onSelectPlacedItem;
+
+  const onFocusChangeRef = useRef(onFocusChange);
+  onFocusChangeRef.current = onFocusChange;
 
   const syncPlacedItemsRef = useRef<((items: PlacedRoomItem[]) => void) | null>(null);
   useEffect(() => {
@@ -333,6 +357,15 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   const onMoveClaimedCharacterRef = useRef(onMoveClaimedCharacter);
   onMoveClaimedCharacterRef.current = onMoveClaimedCharacter;
 
+  const selectedMemberIdRef = useRef<string | null>(selectedMemberId);
+  selectedMemberIdRef.current = selectedMemberId;
+
+  const onSelectOtherMemberRef = useRef(onSelectOtherMember);
+  onSelectOtherMemberRef.current = onSelectOtherMember;
+
+  const memberMenuElementRefRef = useRef(memberMenuElementRef);
+  memberMenuElementRefRef.current = memberMenuElementRef;
+
   const bubbleElementsRefRef = useRef(bubbleElementsRef);
   bubbleElementsRefRef.current = bubbleElementsRef;
 
@@ -341,10 +374,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const commandQueueRef = useRef<{
     petActions: { petId: string; type: MultiPetActionType }[];
+    memberWaves: string[];
     resetCamera?: boolean;
-  }>({ petActions: [] });
+  }>({ petActions: [], memberWaves: [] });
 
   const lastPetActionNonceRef = useRef<number>(0);
+  const lastMemberWaveNonceRef = useRef<number>(0);
   const lastResetNonceRef = useRef<number>(0);
 
   useEffect(() => {
@@ -356,6 +391,13 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       });
     }
   }, [petActionEvent]);
+
+  useEffect(() => {
+    if (memberWaveEvent && memberWaveEvent.nonce !== lastMemberWaveNonceRef.current) {
+      lastMemberWaveNonceRef.current = memberWaveEvent.nonce;
+      commandQueueRef.current.memberWaves.push(memberWaveEvent.memberId);
+    }
+  }, [memberWaveEvent]);
 
   useEffect(() => {
     if (resetViewNonce !== lastResetNonceRef.current) {
@@ -457,21 +499,30 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const applyDefaultOrbitLimits = () => {
       controls.minPolarAngle = 0.56;
       controls.maxPolarAngle = 1.15;
-      controls.minAzimuthAngle = 0.28;
-      controls.maxAzimuthAngle = 1.28;
-      controls.minDistance = 6.8;
+      // Modest sideways arc with a little extra swing toward the back wall to see the telephone clearly
+      controls.minAzimuthAngle = 0.08;
+      controls.maxAzimuthAngle = 1.42;
+      controls.minDistance = 6.2;
     };
 
     const applyAvatarOrbitLimits = () => {
       controls.minPolarAngle = 0.4;
       controls.maxPolarAngle = 1.32;
-      controls.minAzimuthAngle = 0.15;
+      controls.minAzimuthAngle = 0.12;
       controls.maxAzimuthAngle = 1.42;
       controls.minDistance = 3.6;
     };
 
+    const applyObjectFocusLimits = () => {
+      controls.minPolarAngle = 0.45;
+      controls.maxPolarAngle = 1.48;
+      controls.minAzimuthAngle = -0.58;
+      controls.maxAzimuthAngle = 1.42;
+      controls.minDistance = 1.6;
+    };
+
     applyDefaultOrbitLimits();
-    controls.maxDistance = 12.8;
+    controls.maxDistance = 13.6;
     controls.update();
 
     const savedCamPos = DEFAULT_CAMERA_POS.clone();
@@ -481,10 +532,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     let hasSavedPreFocus = false;
     let camAnimating = false;
     let restoreDefaultLimitsOnArrive = false;
+    let objectFocused = false;
+    let lastShelfPlacementZoom = false;
 
     const handleControlsStart = () => {
       camAnimating = false;
-      if (!avatarFocusRef.current) {
+      if (!avatarFocusRef.current && !objectFocused) {
         applyDefaultOrbitLimits();
         restoreDefaultLimitsOnArrive = false;
         hasSavedPreFocus = false;
@@ -676,12 +729,33 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       camGoalPos.copy(camGoalTarget).addScaledVector(AVATAR_FOCUS_DIR, focusDist);
     };
 
+    const zoomToObject = (
+      label: string,
+      target: THREE.Vector3,
+      camPos: THREE.Vector3,
+    ) => {
+      if (!hasSavedPreFocus && !avatarFocusRef.current) {
+        savedCamPos.copy(camera.position);
+        savedCamTarget.copy(controls.target);
+        hasSavedPreFocus = true;
+      }
+      objectFocused = true;
+      applyObjectFocusLimits();
+      camGoalTarget.copy(target);
+      camGoalPos.copy(camPos);
+      restoreDefaultLimitsOnArrive = false;
+      camAnimating = true;
+      onFocusChangeRef.current?.(label);
+    };
+
     const triggerCameraReset = () => {
       if (avatarFocusRef.current) {
         applyAvatarOrbitLimits();
         setAvatarFocusGoals();
         restoreDefaultLimitsOnArrive = false;
       } else {
+        objectFocused = false;
+        onFocusChangeRef.current?.(null);
         camGoalPos.copy(DEFAULT_CAMERA_POS);
         camGoalTarget.copy(DEFAULT_CAMERA_TARGET);
         hasSavedPreFocus = false;
@@ -816,6 +890,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     let pointerDownX = 0;
     let pointerDownY = 0;
     let pointerMovedDist = 0;
+    let activePointerId: number | null = null;
     let lastEmptyTapAt = 0;
     let lastRoomTapAt = 0;
 
@@ -827,23 +902,76 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const handlePointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (activePointerId !== null) {
+        // Multi-touch gesture (e.g. pinch-zoom): cancel tap tracking so releasing doesn't trigger a floor tap
+        activePointerId = null;
+        return;
+      }
+      activePointerId = e.pointerId;
       pointerDownX = e.clientX;
       pointerDownY = e.clientY;
       pointerMovedDist = 0;
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
       const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
       pointerMovedDist = Math.max(pointerMovedDist, dist);
     };
 
+    const handlePointerCancel = (e: PointerEvent) => {
+      if (e.pointerId === activePointerId) {
+        activePointerId = null;
+        pointerMovedDist = 0;
+      }
+    };
+
     const handlePointerUp = (e: PointerEvent) => {
-      if (pointerMovedDist >= 8) return;
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      const tapSlop = e.pointerType === 'touch' ? 12 : 8;
+      if (pointerMovedDist >= tapSlop) return;
 
       const nowTap = performance.now();
       if (nowTap - lastRoomTapAt < 200) return;
 
       updateNdc(e.clientX, e.clientY);
+
+      // Shelf placement mode: snap strictly to an open shelf cubby slot
+      if (
+        placementActiveRef.current &&
+        placementSpotRef.current === 'shelf' &&
+        room.shelfSlots &&
+        room.shelfSlots.length > 0
+      ) {
+        const occupiedKeys = new Set(
+          placedItemsRef.current
+            .filter((item) => item.spot === 'shelf')
+            .map((item) => makeShelfSlotKey(item.x, item.y, item.z)),
+        );
+        const openSlots = room.shelfSlots.filter((slot) => !occupiedKeys.has(slot.key));
+        if (openSlots.length > 0) {
+          const slotHits = raycaster.intersectObjects(
+            openSlots.map((slot) => slot.hitBox),
+            false,
+          );
+          if (slotHits.length > 0) {
+            const matchedSlot = openSlots.find((slot) => slot.hitBox === slotHits[0].object);
+            if (matchedSlot) {
+              lastRoomTapAt = nowTap;
+              onPlaceOnFloorRef.current?.(
+                matchedSlot.worldPos.x,
+                matchedSlot.worldPos.y,
+                matchedSlot.worldPos.z,
+              );
+              emitStatus('PLACED ON SHELF');
+              return;
+            }
+          }
+        }
+        return;
+      }
 
       const propTargets: THREE.Object3D[] = [
         room.lampHitBox,
@@ -855,6 +983,15 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       }
       if (room.phoneHitBox) {
         propTargets.push(room.phoneHitBox);
+      }
+      if (room.tvHitBox) {
+        propTargets.push(room.tvHitBox);
+      }
+      if (room.wallArtHitBox) {
+        propTargets.push(room.wallArtHitBox);
+      }
+      if (room.shelfHitBox) {
+        propTargets.push(room.shelfHitBox);
       }
       const nearestHits = raycaster.intersectObjects(propTargets, false);
       const nearestPropDist = nearestHits.length > 0 ? nearestHits[0].distance : Infinity;
@@ -949,6 +1086,22 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
             return;
           }
           if (bestForeground.kind === 'human') {
+            let matchedActor: HumanActor | null = null;
+            for (const actor of humanActors.values()) {
+              if (actor.active && actor.rig === bestForeground.rig) {
+                matchedActor = actor;
+                break;
+              }
+            }
+            const isOtherMember =
+              matchedActor !== null &&
+              !matchedActor.isClaimedByMe &&
+              claimedMemberIdRef.current !== matchedActor.memberId;
+            if (isOtherMember && matchedActor && onSelectOtherMemberRef.current) {
+              onSelectPetRef.current?.(null);
+              onSelectOtherMemberRef.current(matchedActor.memberId);
+              return;
+            }
             bestForeground.rig.triggerWave();
             emitStatus('WAVING');
             return;
@@ -959,6 +1112,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           );
           if (matched) {
             emitStatus(matched.name.toUpperCase());
+            if (matched.spot === 'wall') {
+              zoomToObject(
+                matched.name.toUpperCase(),
+                new THREE.Vector3(matched.x, matched.y, matched.z),
+                new THREE.Vector3(matched.x, matched.y + 0.08, matched.z + 2.55),
+              );
+            } else if (matched.spot === 'shelf') {
+              zoomToObject(
+                matched.name.toUpperCase(),
+                new THREE.Vector3(matched.x, matched.y + 0.2, matched.z),
+                new THREE.Vector3(matched.x, matched.y + 0.28, matched.z + 1.85),
+              );
+            }
           }
           return;
         }
@@ -989,7 +1155,11 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         lastRoomTapAt = nowTap;
         plantShakeAmp = 0.25;
         plantShakePhase = 0;
-        effects.spawnLeafRustle(2.35, 0.04, -2.35);
+        if (isLivingRoom) {
+          effects.spawnLeafRustle(-2.64, 0.04, 2.54);
+        } else {
+          effects.spawnLeafRustle(2.46, 0.04, -2.5);
+        }
         if (multiPetSim) {
           onHabitEventRef.current?.('plant_rustle', currentPeriod, weatherMode, lampOn);
         }
@@ -1010,6 +1180,42 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         lastRoomTapAt = nowTap;
         onOpenPhoneRef.current?.();
         emitStatus('TELEPHONE');
+        return;
+      }
+
+      // 3c. Smart TV (Living Room) -> smooth zoom straight onto the TV
+      if (room.tvHitBox && closestHit.object === room.tvHitBox) {
+        lastRoomTapAt = nowTap;
+        zoomToObject(
+          'TV',
+          new THREE.Vector3(0.52, 1.48, -3.02),
+          new THREE.Vector3(0.52, 1.56, 0.35),
+        );
+        emitStatus('TV');
+        return;
+      }
+
+      // 3d. Framed Wall Art Duo (Living Room) -> smooth zoom onto the wall prints
+      if (room.wallArtHitBox && closestHit.object === room.wallArtHitBox) {
+        lastRoomTapAt = nowTap;
+        zoomToObject(
+          'WALL ART',
+          new THREE.Vector3(-1.99, 2.52, -3.12),
+          new THREE.Vector3(-1.82, 2.46, -0.55),
+        );
+        emitStatus('WALL ART');
+        return;
+      }
+
+      // 3e. Big 3x3 Display Shelf (Personal Rooms) -> smooth zoom onto all 9 cubbies
+      if (room.shelfHitBox && closestHit.object === room.shelfHitBox) {
+        lastRoomTapAt = nowTap;
+        zoomToObject(
+          'SHELF',
+          new THREE.Vector3(SHELF_ORIGIN_X, SHELF_FOCUS_Y, SHELF_ORIGIN_Z),
+          new THREE.Vector3(SHELF_ORIGIN_X, 1.5, 1.25),
+        );
+        emitStatus('SHELF');
         return;
       }
 
@@ -1062,7 +1268,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     renderer.domElement.addEventListener('dblclick', handleDblClick);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const handleResize = () => {
@@ -1131,6 +1337,31 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       if (roomCharactersDirtyRef.current) {
         roomCharactersDirtyRef.current = false;
         syncRoomCharacters(roomCharactersRef.current, rugVisible);
+      }
+
+      if (room.setShelfPlacementHighlight) {
+        const showShelfSlots =
+          placementActiveRef.current && placementSpotRef.current === 'shelf';
+        const occupiedKeys = showShelfSlots
+          ? new Set(
+              placedItemsRef.current
+                .filter((item) => item.spot === 'shelf')
+                .map((item) => makeShelfSlotKey(item.x, item.y, item.z)),
+            )
+          : new Set<string>();
+        room.setShelfPlacementHighlight(showShelfSlots, occupiedKeys);
+
+        if (showShelfSlots && !lastShelfPlacementZoom) {
+          lastShelfPlacementZoom = true;
+          zoomToObject(
+            'SHELF',
+            new THREE.Vector3(SHELF_ORIGIN_X, SHELF_FOCUS_Y, SHELF_ORIGIN_Z),
+            new THREE.Vector3(SHELF_ORIGIN_X, 1.5, 1.45),
+          );
+        } else if (!showShelfSlots && lastShelfPlacementZoom) {
+          lastShelfPlacementZoom = false;
+          triggerCameraReset();
+        }
       }
 
       // 1. Lighting, Sky World, Rain, and Interactive Lamp
@@ -1329,6 +1560,16 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         q.resetCamera = false;
         triggerCameraReset();
       }
+      while (q.memberWaves.length > 0) {
+        const waveMemberId = q.memberWaves.shift();
+        if (waveMemberId) {
+          const targetActor = humanActors.get(waveMemberId);
+          if (targetActor && targetActor.active) {
+            targetActor.rig.triggerWave();
+            emitStatus('WAVING');
+          }
+        }
+      }
 
       if (multiPetSim) {
         while (q.petActions.length > 0) {
@@ -1408,6 +1649,33 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         }
       }
 
+      const menuEl = memberMenuElementRefRef.current?.current;
+      const menuMemberId = selectedMemberIdRef.current;
+      if (menuEl) {
+        const viewW = container.clientWidth;
+        const viewH = container.clientHeight;
+        const actor = menuMemberId ? humanActors.get(menuMemberId) : undefined;
+        if (!actor || !actor.active || !actor.rig.rootGroup.visible || viewW <= 0 || viewH <= 0) {
+          menuEl.style.visibility = 'hidden';
+        } else {
+          const scaleY = actor.rig.rootGroup.scale.y || 1;
+          bubbleProjVec.set(actor.pos.x, actor.pos.y + 1.98 * scaleY, actor.pos.z);
+          bubbleProjVec.project(camera);
+          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
+            menuEl.style.visibility = 'hidden';
+          } else {
+            const rawX = (bubbleProjVec.x * 0.5 + 0.5) * viewW;
+            const rawY = (-bubbleProjVec.y * 0.5 + 0.5) * viewH;
+            const halfW = Math.max(48, menuEl.offsetWidth / 2);
+            const menuH = Math.max(48, menuEl.offsetHeight);
+            const clampedX = Math.max(halfW + 8, Math.min(viewW - halfW - 8, rawX));
+            const clampedY = Math.max(menuH + 56, Math.min(viewH - 12, rawY));
+            menuEl.style.visibility = 'visible';
+            menuEl.style.transform = `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0) translate(-50%, -100%)`;
+          }
+        }
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -1415,11 +1683,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       }
     };
 
-    if (isSoftwareGl) {
-      afterDraw(tick);
-    } else {
-      frameId = requestAnimationFrame(tick);
-    }
+    frameId = requestAnimationFrame(tick);
 
     return () => {
       disposed = true;
@@ -1433,7 +1697,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       renderer.domElement.removeEventListener('dblclick', handleDblClick);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
       itemsDisposed = true;
       syncPlacedItemsRef.current = null;
       syncHumanAvatarRef.current = null;

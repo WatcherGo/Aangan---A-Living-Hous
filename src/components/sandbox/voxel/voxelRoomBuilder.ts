@@ -12,6 +12,10 @@ import {
   WallStyle,
 } from '../../../types/customization';
 import { RoomColorOverrides } from '../../../types/family';
+import {
+  buildRoomDisplayShelf,
+  DisplayShelfSlot,
+} from './voxelDisplayShelf';
 import { buildLivingRoomDetails } from './voxelLivingRoomDetails';
 import { VoxelResourceTracker } from './voxelMaterials';
 import { createVoxelPixelTextures } from './voxelPixelTextures';
@@ -37,6 +41,11 @@ export interface VoxelRoomRefs {
   plantHitBox: THREE.Mesh;
   windowHitBox: THREE.Mesh;
   phoneHitBox?: THREE.Mesh;
+  tvHitBox?: THREE.Mesh;
+  wallArtHitBox?: THREE.Mesh;
+  shelfHitBox?: THREE.Mesh;
+  shelfSlots?: DisplayShelfSlot[];
+  setShelfPlacementHighlight?: (active: boolean, occupiedKeys: Set<string>) => void;
   bedSpot: THREE.Vector3;
   bowlSpot: THREE.Vector3;
   windowSpot: THREE.Vector3;
@@ -430,7 +439,7 @@ export function buildVoxelRoom(
 
   // 5. Cozy Raised Pet Bed with Post Finials & Swappable Pillow Shapes
   const bedGroup = new THREE.Group();
-  bedGroup.position.set(-1.95, 0.04, -1.95);
+  bedGroup.position.set(-2.12, 0.04, -2.42);
   addBlock(bedGroup, 1.55, 0.18, 1.35, 0, 0.12, 0, trimMat);
   addBlock(bedGroup, 0.16, 0.34, 0.16, -0.7, 0.17, -0.6, slabEarthMat);
   addBlock(bedGroup, 0.16, 0.34, 0.16, 0.7, 0.17, -0.6, slabEarthMat);
@@ -484,7 +493,7 @@ export function buildVoxelRoom(
 
   // 6. Side Table (with Drawer + Knob) + Clickable Voxel Lamp
   const lampTableGroup = new THREE.Group();
-  lampTableGroup.position.set(-0.72, 0.04, -2.72);
+  lampTableGroup.position.set(isLivingRoom ? -1.06 : -0.82, 0.04, -2.76);
   addBlock(lampTableGroup, 0.62, 0.08, 0.56, 0, 0.52, 0, tableMat);
   addBlock(lampTableGroup, 0.54, 0.12, 0.48, 0, 0.42, 0, slabMidMat);
   addBlock(lampTableGroup, 0.42, 0.08, 0.04, 0, 0.42, 0.25, baseboardTopMat);
@@ -513,27 +522,16 @@ export function buildVoxelRoom(
   lampTableGroup.add(lampHitBox);
   roomGroup.add(lampTableGroup);
 
-  // 7. Mini Bookshelf (2 Cubbies + Book Spines) + Swappable Framed Pixel Poster
-  const shelfGroup = new THREE.Group();
-  shelfGroup.position.set(0.62, 0.04, -2.75);
-  addBlock(shelfGroup, 1.25, 0.92, 0.46, 0, 0.46, 0, slabRimMat);
-  addBlock(shelfGroup, 1.29, 0.06, 0.5, 0, 0.93, 0, baseboardTopMat);
-  // Upper cubby + vertical books with spine stripes
-  addBlock(shelfGroup, 1.05, 0.34, 0.36, 0, 0.68, 0.06, slabEarthMat);
-  addBlock(shelfGroup, 0.16, 0.3, 0.28, -0.34, 0.68, 0.08, bookRedMat);
-  addBlock(shelfGroup, 0.17, 0.04, 0.29, -0.34, 0.76, 0.085, bookGoldMat, false, false);
-  addBlock(shelfGroup, 0.14, 0.26, 0.28, -0.16, 0.66, 0.08, bookBlueMat);
-  addBlock(shelfGroup, 0.15, 0.04, 0.29, -0.16, 0.72, 0.085, rugCreamMat, false, false);
-  addBlock(shelfGroup, 0.16, 0.32, 0.28, 0.02, 0.69, 0.08, bookGoldMat);
-  addBlock(shelfGroup, 0.17, 0.04, 0.29, 0.02, 0.62, 0.085, bookRedMat, false, false);
-  addBlock(shelfGroup, 0.18, 0.28, 0.28, 0.24, 0.67, 0.08, rugCreamMat);
-  // Lower cubby + stacked horizontal books
-  addBlock(shelfGroup, 1.05, 0.3, 0.36, 0, 0.25, 0.06, slabEarthMat);
-  addBlock(shelfGroup, 0.42, 0.09, 0.26, -0.22, 0.16, 0.09, bookBlueMat);
-  addBlock(shelfGroup, 0.36, 0.08, 0.24, -0.22, 0.245, 0.09, bookRedMat);
-  addBlock(shelfGroup, 0.16, 0.16, 0.16, 0.28, 0.2, 0.09, bookGoldMat);
-  shelfGroup.visible = !isLivingRoom;
-  roomGroup.add(shelfGroup);
+  // 7. Tall 3x3 Keepsake Display Shelf (personal rooms only — never in Hall / Living Room)
+  const displayShelf = !isLivingRoom
+    ? buildRoomDisplayShelf({
+        roomGroup,
+        tracker,
+        unitBox,
+        pxTex,
+        hitInvisibleMat,
+      })
+    : null;
 
   const posterGroup = new THREE.Group();
   posterGroup.position.set(0.62, 1.98, -3.14);
@@ -585,12 +583,19 @@ export function buildVoxelRoom(
   posterNightGroup.visible = false;
   posterGroup.add(posterNightGroup);
 
-  posterGroup.visible = !isLivingRoom;
+  // Hidden in Living Room (TV wall) and personal rooms (occupied by the tall display shelf)
+  posterGroup.visible = false;
   roomGroup.add(posterGroup);
 
   // 8. Interactive Potted Plant with Swappable Foliage (leafy / cactus / fern / off)
   const plantGroup = new THREE.Group();
-  plantGroup.position.set(2.35, 0.04, -2.35);
+  if (isLivingRoom) {
+    // Tucked in the front-left reading corner so the red rotary phone stays 100% clear
+    plantGroup.position.set(-2.64, 0.04, 2.54);
+  } else {
+    // Frames the back-right corner beside the tall 3x3 display shelf
+    plantGroup.position.set(2.46, 0.04, -2.5);
+  }
   addBlock(plantGroup, 0.56, 0.46, 0.56, 0, 0.23, 0, potMat);
   addBlock(plantGroup, 0.62, 0.1, 0.62, 0, 0.44, 0, potMat);
   addBlock(plantGroup, 0.46, 0.06, 0.46, 0, 0.48, 0, soilMat);
@@ -644,16 +649,17 @@ export function buildVoxelRoom(
   plantGroup.add(plantHitBox);
   roomGroup.add(plantGroup);
 
-  // 9. Food Bowl, Water Bowl & Pet Corner Items (Living Room only)
+  // 9. Food Bowl, Water Bowl & Pet Corner Items (Living Room only — tucked neatly in front-right nook)
   const petMatGroup = new THREE.Group();
-  petMatGroup.position.set(1.62, 0.04, 2.08);
-  addBlock(petMatGroup, 1.56, 0.012, 0.96, 0, 0.006, 0, rugCreamMat, false, true);
-  addBlock(petMatGroup, 1.4, 0.014, 0.8, 0, 0.008, 0, rugCenterMat, false, true);
+  petMatGroup.position.set(2.36, 0.04, 1.88);
+  addBlock(petMatGroup, 1.48, 0.012, 0.88, 0, 0.006, 0, rugCreamMat, false, true);
+  addBlock(petMatGroup, 1.32, 0.014, 0.72, 0, 0.008, 0, rugCenterMat, false, true);
   petMatGroup.visible = isLivingRoom;
   roomGroup.add(petMatGroup);
 
   const bowlGroup = new THREE.Group();
-  bowlGroup.position.set(1.95, 0.052, 1.95);
+  bowlGroup.position.set(2.04, 0.052, 1.88);
+  bowlGroup.scale.setScalar(0.76);
   addBlock(bowlGroup, 0.74, 0.18, 0.74, 0, 0.09, 0, bowlMat);
   addBlock(bowlGroup, 0.78, 0.05, 0.78, 0, 0.03, 0, bowlMat);
   addBlock(bowlGroup, 0.14, 0.06, 0.04, 0, 0.09, 0.38, rugCreamMat, false, false);
@@ -672,7 +678,8 @@ export function buildVoxelRoom(
   roomGroup.add(bowlGroup);
 
   const waterBowlGroup = new THREE.Group();
-  waterBowlGroup.position.set(1.16, 0.052, 2.22);
+  waterBowlGroup.position.set(2.72, 0.052, 1.88);
+  waterBowlGroup.scale.setScalar(0.8);
   addBlock(waterBowlGroup, 0.56, 0.16, 0.56, 0, 0.08, 0, waterBowlMat);
   addBlock(waterBowlGroup, 0.6, 0.04, 0.6, 0, 0.025, 0, waterBowlMat);
   addBlock(waterBowlGroup, 0.42, 0.05, 0.42, 0, 0.145, 0, waterSurfaceMat, false, true);
@@ -687,7 +694,7 @@ export function buildVoxelRoom(
 
   // Low wooden pet toy crate with tennis ball, plush toy & bone peeking out
   const toyBasketGroup = new THREE.Group();
-  toyBasketGroup.position.set(2.7, 0.04, 1.88);
+  toyBasketGroup.position.set(2.72, 0.04, 2.72);
   addBlock(toyBasketGroup, 0.56, 0.04, 0.48, 0, 0.02, 0, slabEarthMat);
   addBlock(toyBasketGroup, 0.56, 0.24, 0.05, 0, 0.14, -0.215, tableMat);
   addBlock(toyBasketGroup, 0.56, 0.24, 0.05, 0, 0.14, 0.215, tableMat);
@@ -707,19 +714,19 @@ export function buildVoxelRoom(
   addBlock(toyBasketGroup, 0.06, 0.09, 0.09, 0.13, 0.27, 0.14, rugCreamMat);
   petItemsGroup.add(toyBasketGroup);
 
-  // Ceramic treat jar with wooden lid next to the food bowl
+  // Ceramic treat jar with wooden lid tucked next to the toy crate
   const treatJarGroup = new THREE.Group();
-  treatJarGroup.position.set(2.58, 0.04, 2.46);
+  treatJarGroup.position.set(2.14, 0.04, 2.74);
   addBlock(treatJarGroup, 0.28, 0.34, 0.28, 0, 0.17, 0, rugCreamMat);
   addBlock(treatJarGroup, 0.3, 0.05, 0.3, 0, 0.36, 0, baseboardTopMat);
   addBlock(treatJarGroup, 0.1, 0.05, 0.1, 0, 0.41, 0, trimMat);
   addBlock(treatJarGroup, 0.14, 0.06, 0.03, 0, 0.18, 0.145, bookGoldMat, false, false);
   petItemsGroup.add(treatJarGroup);
 
-  // Chew bone resting neatly on the pet mat beside the food & water bowls
+  // Chew bone resting neatly in front of the pet mat
   const floorBoneGroup = new THREE.Group();
-  floorBoneGroup.position.set(1.26, 0.052, 1.74);
-  floorBoneGroup.rotation.y = 0.45;
+  floorBoneGroup.position.set(2.06, 0.052, 1.3);
+  floorBoneGroup.rotation.y = 0.38;
   addBlock(floorBoneGroup, 0.22, 0.05, 0.06, 0, 0.035, 0, rugCreamMat);
   addBlock(floorBoneGroup, 0.06, 0.07, 0.09, -0.11, 0.035, 0, rugCreamMat);
   addBlock(floorBoneGroup, 0.06, 0.07, 0.09, 0.11, 0.035, 0, rugCreamMat);
@@ -727,9 +734,10 @@ export function buildVoxelRoom(
 
   roomGroup.add(petItemsGroup);
 
-  // Clean low 2-tier open wooden storage shelf (member rooms only; hidden in Living Room)
+  // Cozy low 2-tier window bench / shelf placed flush under the window (member rooms only)
   const cornerShelfGroup = new THREE.Group();
-  cornerShelfGroup.position.set(1.62, 0.04, 2.08);
+  cornerShelfGroup.position.set(-2.84, 0.04, 0.0);
+  cornerShelfGroup.rotation.y = Math.PI / 2;
   for (const sx of [-0.58, 0.58]) {
     for (const sz of [-0.18, 0.18]) {
       addBlock(cornerShelfGroup, 0.055, 0.42, 0.055, sx, 0.21, sz, slabEarthMat);
@@ -872,9 +880,14 @@ export function buildVoxelRoom(
     plantHitBox,
     windowHitBox,
     phoneHitBox: livingDetails?.phoneHitBox,
-    bedSpot: new THREE.Vector3(-1.82, 0.34, -1.82),
-    bowlSpot: new THREE.Vector3(1.25, 0.04, 1.45),
-    windowSpot: new THREE.Vector3(-2.35, 0.04, 0.0),
+    tvHitBox: livingDetails?.tvHitBox,
+    wallArtHitBox: livingDetails?.wallArtHitBox,
+    shelfHitBox: displayShelf?.shelfHitBox,
+    shelfSlots: displayShelf?.slots,
+    setShelfPlacementHighlight: displayShelf?.setPlacementHighlight,
+    bedSpot: new THREE.Vector3(-2.02, 0.34, -2.32),
+    bowlSpot: new THREE.Vector3(1.55, 0.04, 1.86),
+    windowSpot: new THREE.Vector3(-2.12, 0.04, 0.0),
     rugSpot: new THREE.Vector3(0.05, 0.08, 0.15),
     applyDecorAndHouse,
     updateDetails: livingDetails?.update,

@@ -1,5 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import { mutation, query } from './_generated/server';
+import { DEMO_MAX_MESSAGE_CHARS } from './demoLimits';
 import { getHouseMemberOrNull, requireHouseMember } from './houseAuth';
 
 const FAMILY_GROUP_ID = 'family-group';
@@ -21,6 +22,22 @@ const ALLOWED_LANGUAGE_CODES = new Set([
   'od-IN',
 ]);
 
+const MAX_GIFT_NOTE_LENGTH = 120;
+
+const giftTypeValidator = v.union(
+  v.literal('flower'),
+  v.literal('sweets'),
+  v.literal('diya'),
+  v.literal('heart'),
+);
+
+const GIFT_SENT_LABELS = {
+  flower: 'Sent a flower',
+  sweets: 'Sent sweets',
+  diya: 'Sent a diya',
+  heart: 'Sent a heart',
+} as const;
+
 const chatMessageReturnValidator = v.object({
   id: v.id('chatMessages'),
   threadId: v.string(),
@@ -31,6 +48,7 @@ const chatMessageReturnValidator = v.object({
   originalText: v.string(),
   translatedText: v.string(),
   targetLanguageCode: v.string(),
+  giftType: v.optional(giftTypeValidator),
   audioUrl: v.union(v.null(), v.string()),
   createdAtIso: v.string(),
 });
@@ -64,7 +82,9 @@ export const listMessages = query({
 
     const results = await Promise.all(
       recentDocs.map(async (doc) => {
-        const audioUrl = await ctx.storage.getUrl(doc.audioStorageId);
+        const audioUrl = doc.audioStorageId
+          ? await ctx.storage.getUrl(doc.audioStorageId)
+          : null;
         const isOwnMessage = membership.claimedMemberId
           ? doc.senderMemberId === membership.claimedMemberId ||
             (!doc.senderMemberId && doc.senderUserId === userId)
@@ -80,6 +100,7 @@ export const listMessages = query({
           originalText: doc.originalText,
           translatedText: doc.translatedText,
           targetLanguageCode: doc.targetLanguageCode,
+          ...(doc.giftType ? { giftType: doc.giftType } : {}),
           audioUrl,
           createdAtIso: new Date(doc.createdAt).toISOString(),
         };
@@ -102,7 +123,8 @@ export const sendMessage = mutation({
   },
   returns: v.id('chatMessages'),
   handler: async (ctx, args) => {
-    const { userId, houseId, membership } = await requireHouseMember(ctx);
+    const { userId, houseId, house, membership } = await requireHouseMember(ctx);
+    const maxTextLength = house.isDemo ? DEMO_MAX_MESSAGE_CHARS : MAX_TEXT_LENGTH;
 
     const threadId = args.threadId.trim().slice(0, 64);
     const originalText = args.originalText.trim();
@@ -113,11 +135,11 @@ export const sendMessage = mutation({
       await ctx.storage.delete(args.audioStorageId);
       throw new ConvexError('Invalid chat thread.');
     }
-    if (!originalText || originalText.length > MAX_TEXT_LENGTH) {
+    if (!originalText || originalText.length > maxTextLength) {
       await ctx.storage.delete(args.audioStorageId);
-      throw new ConvexError(`Message must be 1 to ${MAX_TEXT_LENGTH} characters.`);
+      throw new ConvexError(`Message must be 1 to ${maxTextLength} characters.`);
     }
-    if (!translatedText || translatedText.length > MAX_TEXT_LENGTH * 2) {
+    if (!translatedText || translatedText.length > maxTextLength * 2) {
       await ctx.storage.delete(args.audioStorageId);
       throw new ConvexError('Translated message is invalid.');
     }
@@ -184,6 +206,72 @@ export const sendMessage = mutation({
       targetLanguageCode,
       speaker: args.speaker,
       audioStorageId: args.audioStorageId,
+      createdAt: Date.now(),
+    });
+  },
+});
+
+export const sendGift = mutation({
+  args: {
+    memberId: v.string(),
+    giftType: giftTypeValidator,
+    note: v.optional(v.string()),
+  },
+  returns: v.id('chatMessages'),
+  handler: async (ctx, args) => {
+    const { userId, houseId, house, membership } = await requireHouseMember(ctx);
+    const memberId = args.memberId.trim().slice(0, 64);
+    if (!memberId) {
+      throw new ConvexError('Invalid recipient member.');
+    }
+
+    const noteLimit = house.isDemo
+      ? Math.min(MAX_GIFT_NOTE_LENGTH, DEMO_MAX_MESSAGE_CHARS)
+      : MAX_GIFT_NOTE_LENGTH;
+    const trimmedNote = (args.note ?? '').trim();
+    if (trimmedNote.length > noteLimit) {
+      throw new ConvexError(`Gift note must be ${noteLimit} characters or less.`);
+    }
+
+    const targetMember = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', memberId),
+      )
+      .first();
+    if (!targetMember) {
+      throw new ConvexError('Recipient member not found in this house.');
+    }
+
+    let senderName = 'Family Member';
+    const senderMemberId = membership.claimedMemberId;
+    if (senderMemberId) {
+      const senderMember = await ctx.db
+        .query('familyMembers')
+        .withIndex('by_houseId_memberId', (q) =>
+          q.eq('houseId', houseId).eq('memberId', senderMemberId),
+        )
+        .first();
+      if (senderMember?.name.trim()) {
+        senderName = senderMember.name.trim();
+      }
+    }
+
+    const fallbackText = GIFT_SENT_LABELS[args.giftType];
+    const messageText = trimmedNote || fallbackText;
+
+    return await ctx.db.insert('chatMessages', {
+      houseId,
+      threadId: memberId,
+      senderUserId: userId,
+      ...(senderMemberId ? { senderMemberId } : {}),
+      senderName,
+      recipientLabel: targetMember.name,
+      originalText: messageText,
+      translatedText: messageText,
+      targetLanguageCode: targetMember.defaultLanguageCode,
+      speaker: targetMember.voiceSpeaker,
+      giftType: args.giftType,
       createdAt: Date.now(),
     });
   },

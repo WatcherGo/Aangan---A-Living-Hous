@@ -8,7 +8,7 @@ import { PixelHomeNavIcon, PixelKeyIcon } from '../pixel/PixelIcons';
 
 interface HouseGateScreenProps {
   onSignOut: () => Promise<void> | void;
-  onTryDemo: () => void;
+  onTryDemo: () => Promise<string | null> | void;
 }
 
 type HouseChoice = 'create' | 'join';
@@ -297,8 +297,12 @@ export const HouseGateScreen: React.FC<HouseGateScreenProps> = ({
           <button
             type="button"
             disabled={busy}
-            onClick={onTryDemo}
-            className="pixel-btn-surface w-full min-h-[40px] px-3 py-2 font-pixel-display text-[10px] leading-tight cursor-pointer"
+            onClick={async () => {
+              setErrorMsg(null);
+              const err = await onTryDemo();
+              if (err) setErrorMsg(err);
+            }}
+            className="pixel-btn-surface w-full min-h-[40px] px-3 py-2 font-pixel-display text-[10px] leading-tight cursor-pointer disabled:opacity-60"
           >
             {t('common.tryDemoInstead')}
           </button>

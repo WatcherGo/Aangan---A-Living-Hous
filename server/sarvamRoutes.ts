@@ -19,9 +19,15 @@ const ALLOWED_LANGUAGE_CODES = new Set([
 ]);
 const ALLOWED_SPEAKERS = new Set(['priya', 'shubh']);
 const MAX_TEXT_LENGTH = 1000;
+const DEMO_MAX_TEXT_LENGTH = 240;
 const REQUEST_TIMEOUT_MS = 25000;
 const AUTH_TIMEOUT_MS = 10000;
 const MAX_BEARER_TOKEN_LENGTH = 8192;
+
+interface SarvamLocals {
+  isDemoHouse?: boolean;
+  convexClient?: ConvexHttpClient;
+}
 
 function getConvexUrl(): string | null {
   const raw = (process.env.CONVEX_URL || process.env.VITE_CONVEX_URL || '').trim();
@@ -74,6 +80,10 @@ async function requireHouseAuth(
       res.status(401).json({ error: 'You must belong to a house to use voice features.' });
       return;
     }
+
+    const locals = res.locals as SarvamLocals;
+    locals.isDemoHouse = Boolean(house.isDemo);
+    locals.convexClient = client;
 
     next();
   } catch {
@@ -129,6 +139,48 @@ async function parseSarvamError(res: globalThis.Response): Promise<string> {
   }
 }
 
+async function consumeDemoQuotaOrRespond(
+  res: Response,
+  units: 1 | 2,
+): Promise<boolean> {
+  const locals = res.locals as SarvamLocals;
+  if (!locals.isDemoHouse) {
+    return true;
+  }
+  if (!locals.convexClient) {
+    res.status(503).json({ error: 'Demo limit check is temporarily unavailable.' });
+    return false;
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const quotaPromise = locals.convexClient.mutation(api.demoLimits.consumeDemoSarvamQuota, {
+      units,
+    });
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('QUOTA_TIMEOUT')), AUTH_TIMEOUT_MS);
+    });
+    const quota = await Promise.race([quotaPromise, timeoutPromise]);
+    if (!quota.allowed) {
+      res.status(429).json({
+        error:
+          quota.reason === 'HOUSE_LIMIT'
+            ? 'Demo voice limit reached (25 Sarvam calls). Sign up to keep using voice.'
+            : 'Daily demo voice limit reached. Please try again tomorrow or sign up.',
+      });
+      return false;
+    }
+    return true;
+  } catch {
+    res.status(503).json({ error: 'Could not verify demo voice limit. Please try again.' });
+    return false;
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
 export function createSarvamRouter() {
   const router = express.Router();
   router.use(requireHouseAuth);
@@ -136,6 +188,9 @@ export function createSarvamRouter() {
   router.post('/translate-and-speak', async (req: Request, res: Response) => {
     try {
       const apiKey = getSarvamApiKey();
+      const maxTextLength = (res.locals as SarvamLocals).isDemoHouse
+        ? DEMO_MAX_TEXT_LENGTH
+        : MAX_TEXT_LENGTH;
       const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
       const targetLanguageCode =
         typeof req.body?.targetLanguageCode === 'string'
@@ -148,8 +203,8 @@ export function createSarvamRouter() {
         res.status(400).json({ error: 'Please enter a message to send.' });
         return;
       }
-      if (rawText.length > MAX_TEXT_LENGTH) {
-        res.status(400).json({ error: `Message must be ${MAX_TEXT_LENGTH} characters or less.` });
+      if (rawText.length > maxTextLength) {
+        res.status(400).json({ error: `Message must be ${maxTextLength} characters or less.` });
         return;
       }
       if (!ALLOWED_LANGUAGE_CODES.has(targetLanguageCode)) {
@@ -157,6 +212,11 @@ export function createSarvamRouter() {
         return;
       }
       const speaker = ALLOWED_SPEAKERS.has(requestedSpeaker) ? requestedSpeaker : 'priya';
+
+      // Translate + TTS consumes 2 upstream Sarvam calls
+      if (!(await consumeDemoQuotaOrRespond(res, 2))) {
+        return;
+      }
 
       let translatedText = rawText;
       let sourceLanguageCode = 'auto';
@@ -286,6 +346,10 @@ export function createSarvamRouter() {
           return;
         }
 
+        if (!(await consumeDemoQuotaOrRespond(res, 1))) {
+          return;
+        }
+
         const extension = mime.includes('wav')
           ? 'wav'
           : mime.includes('mpeg') || mime.includes('mp3')
@@ -375,6 +439,10 @@ export function createSarvamRouter() {
         const mime = (audioFile.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
         if (!mime.startsWith('audio/') && mime !== 'video/webm') {
           res.status(400).json({ error: 'Unsupported audio format.' });
+          return;
+        }
+
+        if (!(await consumeDemoQuotaOrRespond(res, 1))) {
           return;
         }
 
@@ -476,13 +544,20 @@ export function createSarvamRouter() {
   router.post('/ask-aangan', async (req: Request, res: Response) => {
     try {
       const apiKey = getSarvamApiKey();
+      const maxTextLength = (res.locals as SarvamLocals).isDemoHouse
+        ? DEMO_MAX_TEXT_LENGTH
+        : MAX_TEXT_LENGTH;
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
       if (!prompt) {
         res.status(400).json({ error: 'Please speak or type a request first.' });
         return;
       }
-      if (prompt.length > MAX_TEXT_LENGTH) {
-        res.status(400).json({ error: `Request must be ${MAX_TEXT_LENGTH} characters or less.` });
+      if (prompt.length > maxTextLength) {
+        res.status(400).json({ error: `Request must be ${maxTextLength} characters or less.` });
+        return;
+      }
+
+      if (!(await consumeDemoQuotaOrRespond(res, 1))) {
         return;
       }
 
@@ -674,7 +749,7 @@ export function createSarvamRouter() {
         const recipientLabel = matched ? matched.name : 'Family Group';
         const rawMessage =
           typeof parsedArgs.messageText === 'string' ? parsedArgs.messageText.trim() : '';
-        const messageText = (rawMessage || prompt).slice(0, MAX_TEXT_LENGTH);
+        const messageText = (rawMessage || prompt).slice(0, maxTextLength);
         const rawLang =
           typeof parsedArgs.targetLanguageCode === 'string'
             ? parsedArgs.targetLanguageCode.trim()

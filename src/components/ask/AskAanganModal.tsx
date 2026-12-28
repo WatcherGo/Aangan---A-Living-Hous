@@ -25,6 +25,7 @@ import {
 
 interface AskAanganModalProps {
   isOpen: boolean;
+  isDemo?: boolean;
   members: FamilyMember[];
   petNames?: string[];
   onClose: () => void;
@@ -55,12 +56,14 @@ interface SentSummary {
 
 export const AskAanganModal: React.FC<AskAanganModalProps> = ({
   isOpen,
+  isDemo = false,
   members,
   petNames = [],
   onClose,
   onSendMessage,
   onOpenChatTab,
 }) => {
+  const maxChars = isDemo ? 240 : 1000;
   const [promptText, setPromptText] = useState('');
   const [planning, setPlanning] = useState(false);
   const [sending, setSending] = useState(false);
@@ -86,7 +89,7 @@ export const AskAanganModal: React.FC<AskAanganModalProps> = ({
   }, [isOpen]);
 
   const { recording, transcribing, toggleRecording } = useVoiceRecorder({
-    maxDurationMs: 26000,
+    maxDurationMs: 25000,
     uploadAudio: async (audioBlob) => {
       const vocabulary = [
         ...members.map((member) => member.name),
@@ -101,9 +104,12 @@ export const AskAanganModal: React.FC<AskAanganModalProps> = ({
     },
     onTranscribed: (result) => {
       setErrorMessage(null);
-      setPromptText((prev) =>
-        prev.trim() ? `${prev.trim()} ${result.transcript}` : result.transcript,
-      );
+      setPromptText((prev) => {
+        const next = prev.trim()
+          ? `${prev.trim()} ${result.transcript}`
+          : result.transcript;
+        return next.slice(0, maxChars);
+      });
     },
     onError: (message) => {
       setErrorMessage(message);
@@ -187,7 +193,7 @@ export const AskAanganModal: React.FC<AskAanganModalProps> = ({
     setDraftSend({
       threadId: plan.memberId,
       recipientLabel: plan.recipientLabel,
-      messageText: idea,
+      messageText: idea.slice(0, maxChars),
       targetLanguageCode: plan.targetLanguageCode,
       speaker: plan.speaker,
       languageEdited: false,
@@ -360,7 +366,7 @@ export const AskAanganModal: React.FC<AskAanganModalProps> = ({
                 </span>
                 <textarea
                   rows={3}
-                  maxLength={1000}
+                  maxLength={maxChars}
                   value={draftSend.messageText}
                   onChange={(e) =>
                     setDraftSend({ ...draftSend, messageText: e.target.value })
@@ -476,13 +482,13 @@ export const AskAanganModal: React.FC<AskAanganModalProps> = ({
 
               <textarea
                 rows={3}
-                maxLength={1000}
+                maxLength={maxChars}
                 value={promptText}
                 onChange={(e) => setPromptText(e.target.value)}
                 disabled={isBusy}
                 placeholder={
                   recording
-                    ? 'Listening (auto-stops at 26s)...'
+                    ? 'Listening (auto-stops at 25s)...'
                     : transcribing
                       ? 'Converting voice note with Sarvam Dictate...'
                       : 'e.g. Tell Amma I reached home safely, or give me ideas to talk with Dadi'
