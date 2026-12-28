@@ -60,7 +60,26 @@ const memberInputValidator = v.object({
   defaultLanguageCode: v.string(),
   voiceSpeaker: v.union(v.literal('priya'), v.literal('shubh')),
   roomColors: v.optional(roomColorsValidator),
+  phoneNumber: v.optional(v.string()),
 });
+
+const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
+
+function sanitizePhoneNumberPatch(
+  raw: string | undefined,
+): { provided: false } | { provided: true; value: string | undefined } {
+  if (raw === undefined) {
+    return { provided: false };
+  }
+  const compact = raw.replace(/[\s().-]+/g, '');
+  if (!compact) {
+    return { provided: true, value: undefined };
+  }
+  if (!E164_PHONE_RE.test(compact)) {
+    throw new ConvexError('Enter a valid phone number with country code, e.g. +919876543210.');
+  }
+  return { provided: true, value: compact };
+}
 
 const DEFAULT_CHARACTER_X = 0.05;
 const DEFAULT_CHARACTER_Z = 0.15;
@@ -163,6 +182,7 @@ function sanitizeMemberInput(raw: {
     rugSolid: string;
     rugCheckerAlt: string;
   };
+  phoneNumber?: string;
 }) {
   const memberId = sanitizeMemberId(raw.id);
   const name = raw.name.trim().slice(0, 32);
@@ -176,6 +196,7 @@ function sanitizeMemberInput(raw: {
   const defaultLanguageCode = ALLOWED_LANGUAGE_CODES.has(raw.defaultLanguageCode)
     ? raw.defaultLanguageCode
     : 'en-IN';
+  const phonePatch = sanitizePhoneNumberPatch(raw.phoneNumber);
 
   return {
     memberId,
@@ -186,6 +207,7 @@ function sanitizeMemberInput(raw: {
     defaultLanguageCode,
     voiceSpeaker: raw.voiceSpeaker,
     roomColors: sanitizeRoomColors(raw.roomColors),
+    phonePatch,
   };
 }
 
@@ -296,6 +318,7 @@ export const getHouseState = query({
         defaultLanguageCode: doc.defaultLanguageCode,
         voiceSpeaker: doc.voiceSpeaker,
         ...(doc.roomColors ? { roomColors: doc.roomColors } : {}),
+        ...(doc.phoneNumber ? { phoneNumber: doc.phoneNumber } : {}),
       })),
       avatars: avatarDocs
         .filter((doc) => validMemberIds.has(doc.memberId))
@@ -369,15 +392,18 @@ export const completeHouseOnboarding = mutation({
     const seenIds = new Set<string>();
 
     for (const entry of args.entries) {
-      const cleanMember = sanitizeMemberInput(entry.member);
-      if (seenIds.has(cleanMember.memberId)) {
+      const { phonePatch, ...memberFields } = sanitizeMemberInput(entry.member);
+      if (seenIds.has(memberFields.memberId)) {
         continue;
       }
-      seenIds.add(cleanMember.memberId);
+      seenIds.add(memberFields.memberId);
 
       await ctx.db.insert('familyMembers', {
         houseId,
-        ...cleanMember,
+        ...memberFields,
+        ...(phonePatch.provided && phonePatch.value
+          ? { phoneNumber: phonePatch.value }
+          : {}),
         updatedAt: now,
       });
 
@@ -385,7 +411,7 @@ export const completeHouseOnboarding = mutation({
         const cleanTraits = sanitizeTraitsInput(entry.traits);
         await ctx.db.insert('humanAvatars', {
           houseId,
-          memberId: cleanMember.memberId,
+          memberId: entry.member.id.trim().slice(0, 48),
           traits: cleanTraits,
           updatedAt: now,
         });
@@ -453,6 +479,101 @@ export const claimMember = mutation({
   },
 });
 
+export const saveAndClaimMember = mutation({
+  args: {
+    member: memberInputValidator,
+    traits: traitsValidator,
+  },
+  returns: v.string(),
+  handler: async (ctx, args) => {
+    const { houseId, membership } = await requireHouseMember(ctx);
+    const { phonePatch: newPhonePatch, ...cleanMember } = sanitizeMemberInput(args.member);
+    const cleanTraits = sanitizeTraitsInput(args.traits);
+    const isOwner = membership.role === 'owner';
+    const now = Date.now();
+
+    if (
+      !isOwner &&
+      membership.claimedMemberId &&
+      membership.claimedMemberId !== cleanMember.memberId
+    ) {
+      const currentClaimedId = membership.claimedMemberId;
+      const currentClaimedMember = await ctx.db
+        .query('familyMembers')
+        .withIndex('by_houseId_memberId', (q) =>
+          q.eq('houseId', houseId).eq('memberId', currentClaimedId),
+        )
+        .first();
+      if (currentClaimedMember) {
+        throw new ConvexError('You have already claimed a character in this house.');
+      }
+    }
+
+    const existingClaimRows = await ctx.db
+      .query('houseMembers')
+      .withIndex('by_houseId_claimedMemberId', (q) =>
+        q.eq('houseId', houseId).eq('claimedMemberId', cleanMember.memberId),
+      )
+      .collect();
+
+    if (existingClaimRows.some((row) => row._id !== membership._id)) {
+      throw new ConvexError('That family member is already claimed by another account.');
+    }
+
+    const existingMember = await ctx.db
+      .query('familyMembers')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', cleanMember.memberId),
+      )
+      .first();
+
+    if (existingMember) {
+      await ctx.db.patch(existingMember._id, {
+        name: cleanMember.name,
+        defaultLanguageCode: cleanMember.defaultLanguageCode,
+        voiceSpeaker: cleanMember.voiceSpeaker,
+        updatedAt: now,
+      });
+    } else {
+      await ctx.db.insert('familyMembers', {
+        houseId,
+        ...cleanMember,
+        ...(newPhonePatch.provided && newPhonePatch.value
+          ? { phoneNumber: newPhonePatch.value }
+          : {}),
+        updatedAt: now,
+      });
+    }
+
+    const existingAvatar = await ctx.db
+      .query('humanAvatars')
+      .withIndex('by_houseId_memberId', (q) =>
+        q.eq('houseId', houseId).eq('memberId', cleanMember.memberId),
+      )
+      .first();
+
+    if (existingAvatar) {
+      await ctx.db.patch(existingAvatar._id, {
+        traits: cleanTraits,
+        updatedAt: now,
+      });
+    } else {
+      await ctx.db.insert('humanAvatars', {
+        houseId,
+        memberId: cleanMember.memberId,
+        traits: cleanTraits,
+        updatedAt: now,
+      });
+    }
+
+    if (membership.claimedMemberId !== cleanMember.memberId) {
+      await ctx.db.patch(membership._id, { claimedMemberId: cleanMember.memberId });
+    }
+
+    return cleanMember.memberId;
+  },
+});
+
 export const upsertMember = mutation({
   args: {
     member: memberInputValidator,
@@ -463,7 +584,7 @@ export const upsertMember = mutation({
   handler: async (ctx, args) => {
     const { houseId, membership } = await requireHouseMember(ctx);
     const isOwner = membership.role === 'owner';
-    const clean = sanitizeMemberInput(args.member);
+    const { phonePatch, ...clean } = sanitizeMemberInput(args.member);
     const now = Date.now();
 
     const existing = await ctx.db
@@ -473,10 +594,14 @@ export const upsertMember = mutation({
       )
       .first();
 
+    let savedPhoneNumber: string | undefined;
+
     if (existing) {
       if (!isOwner && membership.claimedMemberId !== clean.memberId) {
         throw new ConvexError('You can only edit your own character.');
       }
+
+      savedPhoneNumber = phonePatch.provided ? phonePatch.value : existing.phoneNumber;
 
       await ctx.db.patch(existing._id, {
         name: clean.name,
@@ -486,6 +611,7 @@ export const upsertMember = mutation({
         defaultLanguageCode: clean.defaultLanguageCode,
         voiceSpeaker: clean.voiceSpeaker,
         roomColors: clean.roomColors,
+        ...(phonePatch.provided ? { phoneNumber: phonePatch.value } : {}),
         updatedAt: now,
       });
     } else {
@@ -507,9 +633,12 @@ export const upsertMember = mutation({
         }
       }
 
+      savedPhoneNumber = phonePatch.provided ? phonePatch.value : undefined;
+
       await ctx.db.insert('familyMembers', {
         houseId,
         ...clean,
+        ...(savedPhoneNumber ? { phoneNumber: savedPhoneNumber } : {}),
         updatedAt: now,
       });
 
@@ -557,6 +686,7 @@ export const upsertMember = mutation({
       defaultLanguageCode: clean.defaultLanguageCode,
       voiceSpeaker: clean.voiceSpeaker,
       roomColors: clean.roomColors,
+      ...(savedPhoneNumber ? { phoneNumber: savedPhoneNumber } : {}),
     };
   },
 });

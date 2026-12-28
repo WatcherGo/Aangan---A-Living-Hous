@@ -26,6 +26,7 @@ interface FamilyListScreenProps {
   members: FamilyMember[];
   isOwner?: boolean;
   claimedMemberId?: string | null;
+  showPhoneField?: boolean;
   onSelectMember: (member: FamilyMember) => void;
   onSaveMember: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
   onDeleteMember: (memberId: string) => Promise<void> | void;
@@ -39,6 +40,7 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
   members,
   isOwner = true,
   claimedMemberId = null,
+  showPhoneField = true,
   onSelectMember,
   onSaveMember,
   onDeleteMember,
@@ -251,6 +253,7 @@ export const FamilyListScreen: React.FC<FamilyListScreenProps> = ({
       {modalOpen ? (
         <FamilyMemberModal
           initialMember={editingMember}
+          showPhoneField={showPhoneField}
           onSave={onSaveMember}
           onDelete={isOwner ? onDeleteMember : undefined}
           onClose={() => setModalOpen(false)}

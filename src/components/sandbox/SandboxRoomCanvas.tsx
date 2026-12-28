@@ -62,6 +62,7 @@ interface SandboxRoomCanvasProps {
   roomCharacters?: RoomCharacter[];
   claimedMemberId?: string | null;
   onMoveClaimedCharacter?: (x: number, z: number) => void;
+  bubbleElementsRef?: React.MutableRefObject<Map<string, HTMLButtonElement>>;
   pets?: HousePet[];
   selectedPetId?: string | null;
   petActionEvent?: MultiPetActionEvent | null;
@@ -74,6 +75,7 @@ interface SandboxRoomCanvasProps {
   onWeatherChange?: (weather: WeatherMode) => void;
   onToggleLampFromRoom?: () => void;
   onCycleWeatherFromRoom?: () => void;
+  onOpenPhone?: () => void;
   onHabitEvent?: (
     action: HabitActionType,
     period: HabitPeriod,
@@ -211,6 +213,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   roomCharacters = [],
   claimedMemberId = null,
   onMoveClaimedCharacter,
+  bubbleElementsRef,
   pets = DEFAULT_PETS_LIST,
   selectedPetId = null,
   petActionEvent = null,
@@ -222,6 +225,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   onWeatherChange,
   onToggleLampFromRoom,
   onCycleWeatherFromRoom,
+  onOpenPhone,
   onHabitEvent,
   placedItems = [],
   placementActive = false,
@@ -328,6 +332,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const onMoveClaimedCharacterRef = useRef(onMoveClaimedCharacter);
   onMoveClaimedCharacterRef.current = onMoveClaimedCharacter;
+
+  const bubbleElementsRefRef = useRef(bubbleElementsRef);
+  bubbleElementsRefRef.current = bubbleElementsRef;
+
+  const onOpenPhoneRef = useRef(onOpenPhone);
+  onOpenPhoneRef.current = onOpenPhone;
 
   const commandQueueRef = useRef<{
     petActions: { petId: string; type: MultiPetActionType }[];
@@ -782,6 +792,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const targetHemiSky = new THREE.Color();
     const targetHemiGround = new THREE.Color();
     const targetDirPos = new THREE.Vector3();
+    const bubbleProjVec = new THREE.Vector3();
     const raycaster = new THREE.Raycaster();
     const ndcPointer = new THREE.Vector2();
 
@@ -841,6 +852,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       ];
       if (room.plantGroup.visible) {
         propTargets.push(room.plantHitBox);
+      }
+      if (room.phoneHitBox) {
+        propTargets.push(room.phoneHitBox);
       }
       const nearestHits = raycaster.intersectObjects(propTargets, false);
       const nearestPropDist = nearestHits.length > 0 ? nearestHits[0].distance : Infinity;
@@ -988,6 +1002,14 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         lastRoomTapAt = nowTap;
         onHabitEventRef.current?.('weather_toggle', currentPeriod, weatherMode, lampOn);
         onCycleWeatherFromRoomRef.current?.();
+        return;
+      }
+
+      // 3b. Wall telephone (Living Room only) -> open family phone sheet without moving character
+      if (room.phoneHitBox && closestHit.object === room.phoneHitBox) {
+        lastRoomTapAt = nowTap;
+        onOpenPhoneRef.current?.();
+        emitStatus('TELEPHONE');
         return;
       }
 
@@ -1358,6 +1380,33 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       effects.update(dt);
       controls.update();
       renderer.render(scene, camera);
+
+      const bubbleMap = bubbleElementsRefRef.current?.current;
+      if (bubbleMap && bubbleMap.size > 0) {
+        const viewW = container.clientWidth;
+        const viewH = container.clientHeight;
+        for (const [memberId, el] of bubbleMap) {
+          const actor = humanActors.get(memberId);
+          if (!actor || !actor.active || !actor.rig.rootGroup.visible || viewW <= 0 || viewH <= 0) {
+            el.style.visibility = 'hidden';
+            continue;
+          }
+          const scaleY = actor.rig.rootGroup.scale.y || 1;
+          bubbleProjVec.set(actor.pos.x, actor.pos.y + 1.92 * scaleY, actor.pos.z);
+          bubbleProjVec.project(camera);
+          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
+            el.style.visibility = 'hidden';
+            continue;
+          }
+          const rawX = (bubbleProjVec.x * 0.5 + 0.5) * viewW;
+          const rawY = (-bubbleProjVec.y * 0.5 + 0.5) * viewH;
+          const halfW = Math.min(96, Math.max(48, el.offsetWidth / 2));
+          const clampedX = Math.max(halfW + 8, Math.min(viewW - halfW - 8, rawX));
+          const clampedY = Math.max(el.offsetHeight + 62, Math.min(viewH - 16, rawY));
+          el.style.visibility = 'visible';
+          el.style.transform = `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0) translate(-50%, -100%)`;
+        }
+      }
 
       if (isSoftwareGl) {
         afterDraw(tick);

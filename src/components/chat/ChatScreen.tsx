@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { transcribeAudioClip, translateAndSpeakMessage } from '../../services/sarvamService';
 import {
   ChatMessage,
@@ -66,6 +67,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   chatSync,
   onVisitMemberRoom,
 }) => {
+  const { t } = useI18n();
   const initialThread: ChatThreadId =
     initialMemberId && members.some((item) => item.id === initialMemberId)
       ? initialMemberId
@@ -192,7 +194,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         : null;
 
     if (!source) {
-      setErrorMessage('Voice audio is unavailable for this message.');
+      setErrorMessage(t('chat.err.audioUnavailable'));
       return;
     }
 
@@ -208,7 +210,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     audio.onerror = () => {
       setPlayingMessageId(null);
       audioRef.current = null;
-      setErrorMessage('Could not play synthesized voice audio.');
+      setErrorMessage(t('chat.err.playFailed'));
     };
     audio.play().catch(() => {
       setPlayingMessageId(null);
@@ -264,7 +266,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       setDraftText('');
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to send message through Sarvam AI.',
+        err instanceof Error ? err.message : t('chat.err.sendFailed'),
       );
     } finally {
       setSending(false);
@@ -289,7 +291,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     }
 
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setErrorMessage('Microphone recording is not supported in this browser.');
+      setErrorMessage(t('chat.err.micUnsupported'));
       return;
     }
 
@@ -329,7 +331,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           setDraftText((prev) => (prev ? `${prev} ${result.transcript}` : result.transcript));
         } catch (err) {
           setErrorMessage(
-            err instanceof Error ? err.message : 'Sarvam Saaras transcription failed.',
+            err instanceof Error ? err.message : t('chat.err.transcribeFailed'),
           );
         } finally {
           setTranscribing(false);
@@ -346,14 +348,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         setRecording(false);
       }, MAX_RECORDING_MS);
     } catch {
-      setErrorMessage('Microphone access was denied.');
+      setErrorMessage(t('chat.err.micDenied'));
     }
   };
 
-  const threadTitle = isGroupThread ? FAMILY_GROUP_NAME : activeMember?.name || 'Chat';
+  const threadTitle = isGroupThread
+    ? t('chat.familyGroup')
+    : activeMember?.name || t('chat.title');
+  const langLabel = getLanguageLabel(targetLanguage);
   const threadSubtitle = isGroupThread
-    ? `${members.length} members · ${getLanguageLabel(targetLanguage)}`
-    : `${activeMember?.relation || 'Family'} · ${getLanguageLabel(targetLanguage)}`;
+    ? t('chat.membersSubtitle', { count: members.length, lang: langLabel })
+    : t('chat.memberSubtitle', { relation: activeMember?.relation || t('chat.familyFallback'), lang: langLabel });
 
   return (
     <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[272px_1fr] bg-[#eae4d3] overflow-hidden">
@@ -369,7 +374,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
 
       {/* Right Pane: Active Conversation */}
       <section
-        aria-label={`${threadTitle} conversation`}
+        aria-label={threadTitle}
         className={`${showMobileThread ? 'flex' : 'hidden md:flex'} flex-col min-h-0 h-full overflow-hidden bg-[#eae4d3]`}
       >
         {/* Thread Header */}
@@ -378,7 +383,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowMobileThread(false)}
-              aria-label="Back to chat list"
+              aria-label={t('chat.backToList')}
               className="md:hidden pixel-btn-surface min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
             >
               <PixelBackIcon className="w-4 h-4 text-[#1d1b18]" />
@@ -399,10 +404,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             </div>
 
             <div className="flex flex-col min-w-0">
-              <h2 className="font-pixel-display text-[11px] sm:text-xs text-[#1d1b18] truncate">
+              <h2 className="font-pixel-display text-[11px] sm:text-xs text-[#1d1b18] truncate leading-tight">
                 {threadTitle}
               </h2>
-              <span className="font-pixel-body text-lg leading-none text-[#575045] truncate">
+              <span className="font-pixel-body text-lg leading-tight text-[#575045] truncate">
                 {threadSubtitle}
               </span>
             </div>
@@ -413,7 +418,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               <select
                 value={targetLanguage}
                 onChange={(e) => setTargetLanguage(e.target.value as SarvamLanguageCode)}
-                aria-label="Translation and voice language"
+                aria-label={t('chat.languageAria')}
                 className="min-h-[40px] max-w-[120px] sm:max-w-none bg-[#ffffff] border-2 border-[#1d1b18] px-2 font-pixel-body text-lg sm:text-xl text-[#1d1b18] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
               >
                 {SARVAM_LANGUAGES.map((lang) => (
@@ -428,9 +433,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onVisitMemberRoom(activeMember)}
-                className="hidden sm:flex pixel-btn-surface min-h-[40px] px-3 items-center font-pixel-display text-[9px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+                className="hidden sm:flex pixel-btn-surface min-h-[40px] px-3 py-1.5 items-center font-pixel-display text-[9px] leading-tight shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
               >
-                PROFILE
+                {t('chat.profile')}
               </button>
             ) : null}
           </div>
@@ -441,8 +446,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
           <div className="max-w-2xl mx-auto flex flex-col gap-3">
             {isLoadingMessages ? (
               <div className="bg-[#f6f2e8] pixel-box p-6 text-center my-8">
-                <p className="font-pixel-display text-[10px] text-[#575045]">
-                  LOADING MESSAGES...
+                <p className="font-pixel-display text-[10px] text-[#575045] leading-tight">
+                  {t('chat.loadingMessages')}
                 </p>
               </div>
             ) : threadMessages.length === 0 ? (
@@ -457,13 +462,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                     <PixelChatNavIcon className="w-7 h-7" />
                   )}
                 </div>
-                <h3 className="font-pixel-display text-xs text-[#1d1b18]">
-                  {isGroupThread ? 'FAMILY GROUP CHAT' : `MESSAGE ${threadTitle.toUpperCase()}`}
+                <h3 className="font-pixel-display text-xs text-[#1d1b18] leading-snug">
+                  {isGroupThread
+                    ? t('chat.emptyGroupTitle')
+                    : t('chat.emptyDirectTitle', { name: threadTitle })}
                 </h3>
                 <p className="font-pixel-body text-2xl leading-snug text-[#575045] max-w-md">
                   {isGroupThread
-                    ? `Share one update for the whole family. Notes translate into ${getLanguageLabel(targetLanguage)} with voice playback.`
-                    : `Type or speak a note for ${threadTitle}. It translates into ${getLanguageLabel(targetLanguage)} with voice playback.`}
+                    ? t('chat.emptyGroupBody', { lang: langLabel })
+                    : t('chat.emptyDirectBody', { name: threadTitle, lang: langLabel })}
                 </p>
               </div>
             ) : (
@@ -484,7 +491,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         {errorMessage ? (
           <div
             role="alert"
-            className="shrink-0 bg-[#fbe8e5] border-t-2 border-[#1d1b18] px-3 py-2 text-center font-pixel-body text-xl text-[#701c11]"
+            className="shrink-0 bg-[#fbe8e5] border-t-2 border-[#1d1b18] px-3 py-2 text-center font-pixel-body text-xl leading-snug text-[#701c11]"
           >
             {errorMessage}
           </div>
@@ -501,14 +508,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 type="button"
                 onClick={handleToggleRecording}
                 disabled={transcribing || sending}
-                aria-label={recording ? 'Stop voice recording' : 'Record voice note'}
-                className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
+                aria-label={recording ? t('chat.stopRecordAria') : t('chat.startRecordAria')}
+                className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
                   recording ? 'pixel-btn-primary' : 'pixel-btn-surface'
                 }`}
               >
-                <PixelMicIcon className="w-5 h-5" />
+                <PixelMicIcon className="w-5 h-5 shrink-0" />
                 {recording ? (
-                  <span className="font-pixel-display text-[8px]">STOP</span>
+                  <span className="font-pixel-display text-[8px] leading-tight">{t('chat.stop')}</span>
                 ) : null}
               </button>
 
@@ -520,10 +527,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 disabled={sending || transcribing}
                 placeholder={
                   recording
-                    ? 'Listening (auto-stops at 25s)...'
+                    ? t('chat.placeholderListening')
                     : transcribing
-                      ? 'Transcribing voice note...'
-                      : `Message ${threadTitle}...`
+                      ? t('chat.placeholderTranscribing')
+                      : t('chat.placeholderMessage', { name: threadTitle })
                 }
                 className="flex-1 min-w-0 min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
               />
@@ -531,17 +538,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
               <button
                 type="submit"
                 disabled={!draftText.trim() || sending || transcribing || recording}
-                className="pixel-btn-primary min-h-[44px] px-4 flex items-center gap-2 font-pixel-display text-[10px] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+                className="pixel-btn-primary min-h-[44px] px-3 sm:px-4 py-1.5 flex items-center gap-1.5 font-pixel-display text-[10px] leading-tight shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
               >
-                <PixelSendIcon className="w-3.5 h-3.5" />
-                <span>{sending ? 'SENDING' : 'SEND'}</span>
+                <PixelSendIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden min-[380px]:inline">
+                  {sending ? t('chat.sending') : t('chat.send')}
+                </span>
               </button>
             </div>
           </form>
         ) : (
           <div className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] px-3 py-3 text-center">
-            <p className="font-pixel-display text-[9px] text-[#575045] uppercase">
-              Sign up to use voice
+            <p className="font-pixel-display text-[9px] leading-tight text-[#575045] uppercase">
+              {t('chat.demoVoiceNote')}
             </p>
           </div>
         )}

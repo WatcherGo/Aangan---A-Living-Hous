@@ -19,6 +19,7 @@ import {
 import {
   DEFAULT_CHARACTER_SPOT,
   DEFAULT_HUMAN_TRAITS,
+  FamilyMember,
   HumanAppearanceTraits,
   MemberLocation,
   RoomCharacter,
@@ -32,6 +33,7 @@ import {
   MAX_HOUSE_PETS,
   SavedPet,
 } from '../../types/pet';
+import { FamilyMemberModal } from '../family/FamilyMemberModal';
 import { FamilyPetModal } from '../family/FamilyPetModal';
 import {
   PixelBackIcon,
@@ -50,6 +52,8 @@ import {
 import { MultiPetActionType } from './voxel/voxelMultiPetSim';
 import { AvatarSetupPanel } from './AvatarSetupPanel';
 import { ItemStoryPanel } from './ItemStoryPanel';
+import { RoomPhoneModal } from './RoomPhoneModal';
+import { RoomSpeechBubbles, SpeechBubbleItem } from './RoomSpeechBubbles';
 
 const VALID_QUIRKS: readonly QuirkId[] = [
   'head_tilt',
@@ -107,6 +111,13 @@ interface SandboxGameScreenProps {
   myCharacterLocation?: MemberLocation | null;
   roomCharacters?: RoomCharacter[];
   onMoveMyCharacter?: (roomId: string, x: number, z: number) => Promise<void> | void;
+  speechBubbles?: SpeechBubbleItem[];
+  onDismissBubble?: (id: string) => void;
+  familyMembers?: FamilyMember[];
+  isOwner?: boolean;
+  isDemo?: boolean;
+  onSaveMember?: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
+  onDeleteMember?: (memberId: string) => Promise<void> | void;
 }
 
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
@@ -140,6 +151,13 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   myCharacterLocation = null,
   roomCharacters = [],
   onMoveMyCharacter,
+  speechBubbles = [],
+  onDismissBubble,
+  familyMembers = [],
+  isOwner = false,
+  isDemo = false,
+  onSaveMember,
+  onDeleteMember,
 }) => {
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
@@ -151,6 +169,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const petActionNonceRef = useRef(0);
   const [editingPet, setEditingPet] = useState<HousePet | null>(null);
   const [movingHere, setMovingHere] = useState(false);
+  const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [phoneEditMember, setPhoneEditMember] = useState<FamilyMember | null>(null);
+  const bubbleElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const livingRoomPets = useMemo<HousePet[]>(() => {
     if (pets && pets.length > 0) {
@@ -358,6 +379,11 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
     );
   }, [isMemberRoom, avatarPanelOpen, avatarDraftPreview, activeRoomId, roomCharacters]);
 
+  const inRoomMemberIds = useMemo(
+    () => new Set(effectiveRoomCharacters.map((char) => char.memberId)),
+    [effectiveRoomCharacters],
+  );
+
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
       {/* Edge-to-Edge 3D Voxel Diorama Room */}
@@ -404,6 +430,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           onWeatherChange={setWeatherMode}
           onToggleLampFromRoom={handleToggleLampFromRoom}
           onCycleWeatherFromRoom={handleCycleWeatherFromRoom}
+          onOpenPhone={isMemberRoom ? undefined : () => setPhoneModalOpen(true)}
           onHabitEvent={isMemberRoom ? undefined : logHabit}
           placedItems={placedItems}
           placementActive={Boolean(pendingItemName)}
@@ -413,6 +440,14 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             setSelectedPetId(null);
             setSelectedItemId(itemId);
           }}
+          bubbleElementsRef={bubbleElementsRef}
+        />
+
+        <RoomSpeechBubbles
+          bubbles={speechBubbles}
+          inRoomMemberIds={inRoomMemberIds}
+          bubbleElementsRef={bubbleElementsRef}
+          onDismissBubble={onDismissBubble ?? (() => {})}
         />
 
         {/* Minimal Floating Top Bar */}
@@ -689,6 +724,33 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               : undefined
           }
           onClose={() => setEditingPet(null)}
+        />
+      ) : null}
+
+      {!isMemberRoom ? (
+        <RoomPhoneModal
+          isOpen={phoneModalOpen}
+          members={familyMembers}
+          isOwner={isOwner}
+          claimedMemberId={claimedMemberId}
+          isDemo={isDemo}
+          onAddNumber={(member) => {
+            if (!isDemo && onSaveMember) {
+              setPhoneEditMember(member);
+            }
+          }}
+          onClose={() => setPhoneModalOpen(false)}
+        />
+      ) : null}
+
+      {phoneEditMember && onSaveMember && !isDemo ? (
+        <FamilyMemberModal
+          initialMember={phoneEditMember}
+          showPhoneField={true}
+          focusPhone={true}
+          onSave={onSaveMember}
+          onDelete={isOwner ? onDeleteMember : undefined}
+          onClose={() => setPhoneEditMember(null)}
         />
       ) : null}
 

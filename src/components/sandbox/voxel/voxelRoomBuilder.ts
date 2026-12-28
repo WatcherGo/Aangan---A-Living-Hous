@@ -36,6 +36,7 @@ export interface VoxelRoomRefs {
   lampHitBox: THREE.Mesh;
   plantHitBox: THREE.Mesh;
   windowHitBox: THREE.Mesh;
+  phoneHitBox?: THREE.Mesh;
   bedSpot: THREE.Vector3;
   bowlSpot: THREE.Vector3;
   windowSpot: THREE.Vector3;
@@ -870,6 +871,7 @@ export function buildVoxelRoom(
     lampHitBox,
     plantHitBox,
     windowHitBox,
+    phoneHitBox: livingDetails?.phoneHitBox,
     bedSpot: new THREE.Vector3(-1.82, 0.34, -1.82),
     bowlSpot: new THREE.Vector3(1.25, 0.04, 1.45),
     windowSpot: new THREE.Vector3(-2.35, 0.04, 0.0),

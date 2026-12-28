@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { ConvexError } from 'convex/values';
+import { useI18n } from '../../i18n/I18nContext';
 import { ROOM_THEME_PRESETS } from '../../services/familyMembersStorage';
 import {
   DEFAULT_HUMAN_TRAITS,
@@ -9,7 +11,7 @@ import {
   SarvamLanguageCode,
 } from '../../types/family';
 import {
-  AVATAR_STEP_TITLES,
+  AVATAR_STEP_TITLE_KEYS,
   AvatarTraitStepBody,
   TOTAL_AVATAR_STEPS,
 } from '../sandbox/AvatarTraitControls';
@@ -22,7 +24,14 @@ export interface CreatedOnboardingMember {
 
 interface OnboardingScreenProps {
   onComplete: (entries: CreatedOnboardingMember[]) => Promise<void> | void;
-  onSkip: () => Promise<void> | void;
+  onSkip?: () => Promise<void> | void;
+  singleMember?: boolean;
+  initialMember?: FamilyMember | null;
+  initialTraits?: HumanAppearanceTraits | null;
+  existingMemberIds?: string[];
+  headerSubtitle?: string;
+  submitLabel?: string;
+  onBack?: () => void;
 }
 
 const MAX_MEMBERS = 4;
@@ -57,20 +66,46 @@ function getLanguageLabel(code: SarvamLanguageCode): string {
   return SARVAM_LANGUAGES.find((item) => item.code === code)?.label ?? 'Hindi';
 }
 
+function getOnboardingErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ConvexError && typeof err.data === 'string') {
+    return err.data;
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}
+
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onComplete,
   onSkip,
+  singleMember = false,
+  initialMember = null,
+  initialTraits = null,
+  existingMemberIds,
+  headerSubtitle,
+  submitLabel,
+  onBack,
 }) => {
+  const { language: uiLanguage, t } = useI18n();
   const [created, setCreated] = useState<CreatedOnboardingMember[]>([]);
   const [mode, setMode] = useState<'editing' | 'ready'>('editing');
   const [previewIndex, setPreviewIndex] = useState<number>(0);
 
   const [step, setStep] = useState<number>(1);
-  const [nameDraft, setNameDraft] = useState('');
-  const [languageDraft, setLanguageDraft] = useState<SarvamLanguageCode>('hi-IN');
-  const [traitsDraft, setTraitsDraft] = useState<HumanAppearanceTraits>(() =>
-    getStarterTraitsForIndex(0),
+  const [nameDraft, setNameDraft] = useState(() =>
+    singleMember ? (initialMember?.name ?? '') : '',
   );
+  const [languageDraft, setLanguageDraft] = useState<SarvamLanguageCode>(() =>
+    singleMember && initialMember ? initialMember.defaultLanguageCode : uiLanguage,
+  );
+  const [traitsDraft, setTraitsDraft] = useState<HumanAppearanceTraits>(() => {
+    if (singleMember) {
+      if (initialTraits) return { ...initialTraits };
+      return getStarterTraitsForIndex(existingMemberIds?.length ?? 0);
+    }
+    return getStarterTraitsForIndex(0);
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -79,14 +114,17 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const previewName =
     mode === 'ready' && activePreviewEntry
       ? activePreviewEntry.member.name
-      : nameDraft.trim() || `MEMBER ${created.length + 1}`;
+      : nameDraft.trim() ||
+        (singleMember ? t('onboarding.you') : t('onboarding.memberFallback', { count: created.length + 1 }));
   const previewLanguage =
     mode === 'ready' && activePreviewEntry
       ? activePreviewEntry.member.defaultLanguageCode
       : languageDraft;
 
   const stepTitle =
-    step === 1 ? '1. NAME & LANGUAGE' : `${step}. ${AVATAR_STEP_TITLES[step - 2]}`;
+    step === 1
+      ? t('onboarding.stepNameLanguage')
+      : `${step}. ${t(AVATAR_STEP_TITLE_KEYS[step - 2])}`;
 
   const patchTraits = (nextPatch: Partial<HumanAppearanceTraits>) => {
     setTraitsDraft((prev) => ({ ...prev, ...nextPatch }));
@@ -94,36 +132,63 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
   const handleNextFromNameStep = () => {
     if (!nameDraft.trim()) {
-      setErrorMsg('Enter a name to continue.');
+      setErrorMsg(t('onboarding.err.enterName'));
       return;
     }
     setErrorMsg(null);
     setStep(2);
   };
 
-  const handleSaveCharacter = () => {
+  const handleSaveCharacter = async () => {
     const cleanName = nameDraft.trim().slice(0, 32);
     if (!cleanName) {
       setStep(1);
-      setErrorMsg('Enter a name to continue.');
+      setErrorMsg(t('onboarding.err.enterName'));
       return;
     }
 
-    const index = created.length;
-    const preset = ROOM_THEME_PRESETS[index % ROOM_THEME_PRESETS.length];
-    const existingIds = new Set(created.map((entry) => entry.member.id));
-    const member: FamilyMember = {
-      id: createMemberId(cleanName, existingIds),
-      name: cleanName,
-      relation: 'Family',
-      badgeColor: preset.badgeColor,
-      kind: 'human',
-      defaultLanguageCode: languageDraft,
-      voiceSpeaker: traitsDraft.gender === 'woman' ? 'priya' : 'shubh',
-      roomColors: preset.roomColors,
-    };
+    const memberIndex = singleMember ? (existingMemberIds?.length ?? 0) : created.length;
+    const preset = ROOM_THEME_PRESETS[memberIndex % ROOM_THEME_PRESETS.length];
+    const existingIds = new Set([
+      ...(existingMemberIds ?? []),
+      ...created.map((entry) => entry.member.id),
+    ]);
+    const member: FamilyMember =
+      singleMember && initialMember
+        ? {
+            ...initialMember,
+            name: cleanName,
+            kind: 'human',
+            defaultLanguageCode: languageDraft,
+            voiceSpeaker: traitsDraft.gender === 'woman' ? 'priya' : 'shubh',
+          }
+        : {
+            id: createMemberId(cleanName, existingIds),
+            name: cleanName,
+            relation: 'Family',
+            badgeColor: preset.badgeColor,
+            kind: 'human',
+            defaultLanguageCode: languageDraft,
+            voiceSpeaker: traitsDraft.gender === 'woman' ? 'priya' : 'shubh',
+            roomColors: preset.roomColors,
+          };
 
-    const nextCreated = [...created, { member, traits: { ...traitsDraft } }];
+    const entry: CreatedOnboardingMember = { member, traits: { ...traitsDraft } };
+
+    if (singleMember) {
+      if (busy) return;
+      setBusy(true);
+      setErrorMsg(null);
+      try {
+        await onComplete([entry]);
+      } catch (err) {
+        setErrorMsg(getOnboardingErrorMessage(err, t('onboarding.err.saveCharacter')));
+        setBusy(false);
+      }
+      return;
+    }
+
+    const nextCreated = [...created, entry];
     setCreated(nextCreated);
     setPreviewIndex(nextCreated.length - 1);
     setErrorMsg(null);
@@ -133,7 +198,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const handleAddAnother = () => {
     if (created.length >= MAX_MEMBERS) return;
     setNameDraft('');
-    setLanguageDraft('hi-IN');
+    setLanguageDraft(uiLanguage);
     setTraitsDraft(getStarterTraitsForIndex(created.length));
     setStep(1);
     setErrorMsg(null);
@@ -147,51 +212,70 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     try {
       await onComplete(created);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not save family.');
+      setErrorMsg(getOnboardingErrorMessage(err, t('onboarding.err.saveFamily')));
       setBusy(false);
     }
   };
 
   const handleSkipClick = async () => {
-    if (busy) return;
+    if (!onSkip || busy) return;
     setBusy(true);
     setErrorMsg(null);
     try {
       await onSkip();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not load sample family.');
+      setErrorMsg(getOnboardingErrorMessage(err, t('onboarding.err.loadSample')));
       setBusy(false);
     }
   };
+
+  const resolvedSubtitle = singleMember
+    ? (headerSubtitle ?? (initialMember ? t('onboarding.setupCharacter') : t('onboarding.createProfile')))
+    : mode === 'ready'
+      ? t('onboarding.addedCount', { count: created.length, max: MAX_MEMBERS })
+      : t('onboarding.memberCount', { current: Math.min(created.length + 1, MAX_MEMBERS), max: MAX_MEMBERS });
+
+  const resolvedSubmitLabel = submitLabel ?? t('common.enterHouse');
 
   return (
     <div className="w-full h-dvh bg-[#eae4d3] flex flex-col overflow-hidden">
       {/* Top Bar */}
       <header className="shrink-0 bg-[#f6f2e8] border-b-2 border-[#1d1b18] px-3 sm:px-6 min-h-[52px] pt-[env(safe-area-inset-top)] flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="font-pixel-display text-xs sm:text-sm tracking-wider text-[#1d1b18] whitespace-nowrap">
+          <h1 className="font-pixel-display text-xs sm:text-sm tracking-wider text-[#1d1b18] whitespace-nowrap uppercase">
             AANGAN
           </h1>
           <span className="font-pixel-body text-lg text-[#575045] truncate">
-            {mode === 'ready'
-              ? `${created.length} / ${MAX_MEMBERS} added`
-              : `Member ${Math.min(created.length + 1, MAX_MEMBERS)} / ${MAX_MEMBERS}`}
+            {resolvedSubtitle}
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleSkipClick}
-          className="pixel-btn-surface min-h-[38px] px-3 font-pixel-display text-[9px] text-[#1d1b18] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-        >
-          SKIP
-        </button>
+        {singleMember ? (
+          onBack ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onBack}
+              className="pixel-btn-surface min-h-[38px] px-3 py-1.5 font-pixel-display text-[9px] leading-tight text-[#1d1b18] shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {t('common.back')}
+            </button>
+          ) : null
+        ) : onSkip ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleSkipClick}
+            className="pixel-btn-surface min-h-[38px] px-3 py-1.5 font-pixel-display text-[9px] leading-tight text-[#1d1b18] shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            {t('common.skip')}
+          </button>
+        ) : null}
       </header>
 
       {/* Character Stage on Top */}
       <section
-        aria-label="Character preview"
+        aria-label={previewName}
         className="flex-1 min-h-[200px] relative bg-[#d4deb3] border-b-2 border-[#1d1b18] overflow-hidden"
       >
         <AvatarPreviewCanvas traits={previewTraits} memberLabel={previewName} />
@@ -204,21 +288,18 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
       </section>
 
       {/* Options Panel Below */}
-      <section
-        aria-label="Character creator options"
-        className="shrink-0 max-h-[52dvh] sm:max-h-[48dvh] bg-[#f6f2e8] flex flex-col overflow-hidden"
-      >
+      <section className="shrink-0 max-h-[52dvh] sm:max-h-[48dvh] bg-[#f6f2e8] flex flex-col overflow-hidden">
         <div className="w-full max-w-xl mx-auto flex-1 min-h-0 flex flex-col">
           {/* Pinned Step Sub-Header */}
           <div className="shrink-0 px-4 pt-3 pb-2 border-b border-[#1d1b18]/20 flex flex-col gap-1.5">
             {mode === 'editing' ? (
               <>
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-pixel-display text-[9px] sm:text-[10px] text-[#1d1b18] uppercase">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-pixel-display text-[9px] sm:text-[10px] text-[#1d1b18] uppercase leading-tight">
                     {stepTitle}
                   </h2>
                   <span className="font-pixel-display text-[8px] text-[#575045] tabular-nums whitespace-nowrap">
-                    STEP {step} / {TOTAL_ONBOARDING_STEPS}
+                    {t('onboarding.stepCounter', { step, total: TOTAL_ONBOARDING_STEPS })}
                   </span>
                 </div>
                 <div className="grid grid-cols-6 gap-1">
@@ -233,12 +314,12 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 </div>
               </>
             ) : (
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-pixel-display text-[9px] sm:text-[10px] text-[#1d1b18] uppercase">
-                  CHARACTER SAVED
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-pixel-display text-[9px] sm:text-[10px] text-[#1d1b18] uppercase leading-tight">
+                  {t('onboarding.characterSaved')}
                 </h2>
                 <span className="font-pixel-display text-[8px] text-[#575045] tabular-nums whitespace-nowrap">
-                  {created.length} / {MAX_MEMBERS} READY
+                  {t('onboarding.readyCount', { count: created.length, max: MAX_MEMBERS })}
                 </span>
               </div>
             )}
@@ -249,7 +330,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             {errorMsg ? (
               <div
                 role="alert"
-                className="bg-[#f9e1dc] border-2 border-[#b93524] px-2.5 py-1.5 font-pixel-body text-lg leading-tight text-[#7a1e13]"
+                className="bg-[#f9e1dc] border-2 border-[#b93524] px-2.5 py-1.5 font-pixel-body text-lg leading-snug text-[#7a1e13]"
               >
                 {errorMsg}
               </div>
@@ -260,13 +341,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 <div className="flex flex-col gap-3">
                   <label className="flex flex-col gap-1">
                     <span className="font-pixel-display text-[8px] text-[#575045] uppercase">
-                      NAME
+                      {t('onboarding.nameLabel')}
                     </span>
                     <input
                       type="text"
                       value={nameDraft}
                       maxLength={32}
-                      placeholder="e.g. Amma, Rohan"
+                      placeholder={t('onboarding.namePlaceholder')}
                       onChange={(e) => {
                         setNameDraft(e.target.value);
                         if (errorMsg) setErrorMsg(null);
@@ -283,7 +364,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
                   <label className="flex flex-col gap-1">
                     <span className="font-pixel-display text-[8px] text-[#575045] uppercase">
-                      LANGUAGE
+                      {t('onboarding.languageLabel')}
                     </span>
                     <select
                       value={languageDraft}
@@ -337,14 +418,14 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                         }`}
                       >
                         {getLanguageLabel(entry.member.defaultLanguageCode)} ·{' '}
-                        {entry.traits.outfitStyle}
+                        {t(`avatar.opt.${entry.traits.outfitStyle}`)}
                       </span>
                     </button>
                   );
                 })}
                 {created.length >= MAX_MEMBERS ? (
-                  <p className="font-pixel-body text-lg text-[#575045] pt-0.5">
-                    4 of 4 family members added.
+                  <p className="font-pixel-body text-lg text-[#575045] pt-0.5 leading-snug">
+                    {t('onboarding.maxMembersNote')}
                   </p>
                 ) : null}
               </div>
@@ -355,7 +436,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <div className="shrink-0 px-4 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-[#1d1b18]/20 bg-[#f6f2e8]">
             {mode === 'editing' ? (
               <div className="flex items-center gap-2">
-                {step > 1 || created.length > 0 ? (
+                {step > 1 || created.length > 0 || (singleMember && onBack) ? (
                   <button
                     type="button"
                     disabled={busy}
@@ -363,13 +444,15 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                       setErrorMsg(null);
                       if (step > 1) {
                         setStep((s) => s - 1);
+                      } else if (singleMember && onBack) {
+                        onBack();
                       } else {
                         setMode('ready');
                       }
                     }}
-                    className="pixel-btn-surface min-h-[42px] px-4 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    className="pixel-btn-surface min-h-[42px] px-4 py-2 border-2 border-[#1d1b18] font-pixel-display text-[9px] leading-tight text-[#1d1b18] cursor-pointer disabled:opacity-60"
                   >
-                    BACK
+                    {t('common.back')}
                   </button>
                 ) : null}
 
@@ -378,27 +461,31 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={handleNextFromNameStep}
-                    className="pixel-btn-primary flex-1 min-h-[42px] font-pixel-display text-[10px] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    className="pixel-btn-primary flex-1 min-h-[42px] px-3 py-2 font-pixel-display text-[10px] leading-tight text-center cursor-pointer disabled:opacity-60"
                   >
-                    NEXT
+                    {t('common.next')}
                   </button>
                 ) : step < TOTAL_ONBOARDING_STEPS ? (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => setStep((s) => s + 1)}
-                    className="pixel-btn-primary flex-1 min-h-[42px] font-pixel-display text-[10px] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    className="pixel-btn-primary flex-1 min-h-[42px] px-3 py-2 font-pixel-display text-[10px] leading-tight text-center cursor-pointer disabled:opacity-60"
                   >
-                    NEXT
+                    {t('common.next')}
                   </button>
                 ) : (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={handleSaveCharacter}
-                    className="pixel-btn-primary flex-1 min-h-[42px] font-pixel-display text-[10px] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    onClick={() => {
+                      void handleSaveCharacter();
+                    }}
+                    className="pixel-btn-primary flex-1 min-h-[42px] px-3 py-2 font-pixel-display text-[10px] leading-tight text-center cursor-pointer disabled:opacity-60"
                   >
-                    CREATE CHARACTER
+                    {singleMember
+                      ? (busy ? t('common.saving') : resolvedSubmitLabel)
+                      : t('onboarding.createCharacter')}
                   </button>
                 )}
               </div>
@@ -409,18 +496,18 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     type="button"
                     disabled={busy}
                     onClick={handleAddAnother}
-                    className="pixel-btn-surface flex-1 min-h-[42px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    className="pixel-btn-surface flex-1 min-h-[42px] px-3 py-2 border-2 border-[#1d1b18] font-pixel-display text-[9px] leading-tight text-center text-[#1d1b18] cursor-pointer disabled:opacity-60"
                   >
-                    ADD ANOTHER
+                    {t('onboarding.addAnother')}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleEnterHouse}
-                  className="pixel-btn-primary flex-1 min-h-[42px] px-3 font-pixel-display text-[9px] sm:text-[10px] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  className="pixel-btn-primary flex-1 min-h-[42px] px-3 py-2 font-pixel-display text-[9px] sm:text-[10px] leading-tight text-center cursor-pointer disabled:opacity-60"
                 >
-                  {busy ? 'ENTERING...' : 'ENTER HOUSE'}
+                  {busy ? t('common.entering') : t('common.enterHouse')}
                 </button>
               </div>
             )}

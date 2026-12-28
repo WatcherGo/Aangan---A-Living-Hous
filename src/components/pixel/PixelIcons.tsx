@@ -804,3 +804,69 @@ export const PixelSendIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) =>
     <rect x="1" y="8" width="4" height="2" />
   </svg>
 );
+
+export const PixelKeyIcon: React.FC<IconProps> = ({ className = 'w-5 h-5' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Key bow (ring) */}
+    <rect x="2" y="5" width="5" height="1" />
+    <rect x="2" y="10" width="5" height="1" />
+    <rect x="1" y="6" width="1" height="4" />
+    <rect x="7" y="6" width="1" height="4" />
+    <rect x="3" y="7" width="2" height="2" fill="none" />
+    {/* Key shaft */}
+    <rect x="8" y="7" width="7" height="2" />
+    {/* Key teeth */}
+    <rect x="11" y="9" width="1" height="2" />
+    <rect x="13" y="9" width="2" height="3" />
+  </svg>
+);
+
+export const PixelPhoneIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    <rect x="2" y="2" width="4" height="3" />
+    <rect x="3" y="5" width="3" height="2" />
+    <rect x="5" y="7" width="2" height="2" />
+    <rect x="7" y="9" width="2" height="2" />
+    <rect x="9" y="10" width="2" height="3" />
+    <rect x="11" y="10" width="3" height="4" />
+  </svg>
+);
+
+export const PixelWhatsAppIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    {/* Chat bubble outline */}
+    <rect x="4" y="1" width="8" height="2" />
+    <rect x="2" y="3" width="2" height="2" />
+    <rect x="12" y="3" width="2" height="2" />
+    <rect x="1" y="5" width="2" height="5" />
+    <rect x="13" y="5" width="2" height="5" />
+    <rect x="2" y="10" width="2" height="2" />
+    <rect x="12" y="10" width="2" height="2" />
+    <rect x="5" y="12" width="7" height="2" />
+    <rect x="2" y="12" width="2" height="2" />
+    <rect x="1" y="13" width="2" height="2" />
+    {/* Mini handset */}
+    <rect x="5" y="5" width="2" height="2" />
+    <rect x="6" y="7" width="2" height="2" />
+    <rect x="8" y="8" width="2" height="2" />
+    <rect x="9" y="9" width="2" height="2" />
+  </svg>
+);

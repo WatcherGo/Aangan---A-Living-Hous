@@ -1,0 +1,47 @@
+name: Translate UI
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Re-translate all keys instead of only missing ones
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Translate UI strings with Sarvam Translate
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          if [ "${{ inputs.force }}" = "true" ]; then
+            node scripts/translate-ui.mjs --force
+          else
+            node scripts/translate-ui.mjs
+          fi
+
+      - name: Commit generated translation files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/i18n/generated
+          if git diff --cached --quiet; then
+            echo "No translation changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(i18n): update translated UI strings [skip ci]"
+          git push

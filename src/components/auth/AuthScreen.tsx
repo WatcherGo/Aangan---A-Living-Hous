@@ -6,6 +6,7 @@ import {
 import { ConvexError } from 'convex/values';
 import { KeyRound, LogIn, UserPlus } from 'lucide-react';
 import { api } from '../../../convex/_generated/api';
+import { I18nKey, I18nVars, useI18n } from '../../i18n/I18nContext';
 
 interface AuthScreenProps {
   onTryDemo: () => void;
@@ -17,6 +18,7 @@ const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 
 function extractUserError(
   userError: { error: string; minimumLength?: number; maximumLength?: number; retryAfterMs?: number; cause?: unknown },
+  t: (key: I18nKey, vars?: I18nVars) => string,
 ): string {
   let errObj = userError;
   if (errObj.error === 'OTHER_ERROR' && errObj.cause && typeof errObj.cause === 'object') {
@@ -33,36 +35,37 @@ function extractUserError(
 
   switch (errObj.error) {
     case 'USERNAME_TOO_SHORT':
-      return 'Enter your email address.';
+      return t('auth.err.enterEmail');
     case 'USERNAME_TOO_LONG':
-      return `Email must be ${errObj.maximumLength ?? 100} characters or less.`;
+      return t('auth.err.emailTooLong', { max: errObj.maximumLength ?? 100 });
     case 'USERNAME_HAS_SURROUNDING_WHITESPACE':
     case 'USERNAME_HAS_INVALID_CHARACTERS':
-      return 'Enter a valid email address.';
+      return t('auth.err.invalidEmail');
     case 'USERNAME_TAKEN':
-      return 'An account with that email already exists.';
+      return t('auth.err.emailTaken');
     case 'USER_NOT_FOUND':
-      return 'No account found with that email.';
+      return t('auth.err.userNotFound');
     case 'PASSWORD_TOO_SHORT':
-      return `Password must be at least ${errObj.minimumLength ?? 8} characters.`;
+      return t('auth.err.passwordTooShort', { min: errObj.minimumLength ?? 8 });
     case 'PASSWORD_TOO_LONG':
-      return `Password must be ${errObj.maximumLength ?? 100} characters or less.`;
+      return t('auth.err.passwordTooLong', { max: errObj.maximumLength ?? 100 });
     case 'PASSWORD_HAS_SURROUNDING_WHITESPACE':
-      return 'Password cannot start or end with spaces.';
+      return t('auth.err.passwordWhitespace');
     case 'PASSWORD_TOO_COMMON':
-      return 'Choose a less common password (min 8 characters).';
+      return t('auth.err.passwordCommon');
     case 'INVALID_CREDENTIALS':
-      return 'Incorrect email or password.';
+      return t('auth.err.invalidCredentials');
     case 'RATE_LIMITED': {
       const secs = Math.max(1, Math.ceil((errObj.retryAfterMs ?? 5000) / 1000));
-      return `Too many attempts. Try again in ${secs}s.`;
+      return t('auth.err.rateLimited', { secs });
     }
     default:
-      return 'Could not sign in. Please try again.';
+      return t('auth.err.generic');
   }
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
+  const { t } = useI18n();
   const { signIn, pending: signInPending } = useSignInWithUsernamePassword(api.auth);
   const { signUp, pending: signUpPending } = useSignUpWithUsernamePassword(api.auth);
 
@@ -79,33 +82,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) {
-      setErrorMsg('Enter your email address.');
+      setErrorMsg(t('auth.err.enterEmail'));
       return;
     }
     if ([...normalizedEmail.normalize('NFC')].length > 100) {
-      setErrorMsg('Email must be 100 characters or less.');
+      setErrorMsg(t('auth.err.emailTooLong', { max: 100 }));
       return;
     }
     if (!EMAIL_RE.test(normalizedEmail)) {
-      setErrorMsg('Enter a valid email address.');
+      setErrorMsg(t('auth.err.invalidEmail'));
       return;
     }
     if ([...password].length < 8) {
-      setErrorMsg('Password must be at least 8 characters.');
+      setErrorMsg(t('auth.err.passwordTooShort', { min: 8 }));
       return;
     }
 
     if (mode === 'signup') {
       const result = await signUp({ username: normalizedEmail, password });
       if (result.status !== 'complete') {
-        setErrorMsg(extractUserError(result.userError));
+        setErrorMsg(extractUserError(result.userError, t));
       }
       return;
     }
 
     const result = await signIn({ username: normalizedEmail, password });
     if (result.status !== 'complete') {
-      setErrorMsg(extractUserError(result.userError));
+      setErrorMsg(extractUserError(result.userError, t));
     }
   };
 
@@ -113,10 +116,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
     <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4 overflow-y-auto">
       <div className="w-full max-w-[420px] bg-[#f6f2e8] pixel-box p-5 flex flex-col gap-4 my-auto">
         <div className="border-b-2 border-[#1d1b18] pb-3 flex items-center justify-between gap-2">
-          <div>
-            <h1 className="font-pixel-display text-sm text-[#1d1b18]">AANGAN</h1>
-            <p className="font-pixel-body text-xl text-[#575045] leading-none mt-1">
-              Sign in to enter your family house
+          <div className="min-w-0">
+            <h1 className="font-pixel-display text-sm text-[#1d1b18] uppercase">AANGAN</h1>
+            <p className="font-pixel-body text-xl text-[#575045] leading-snug mt-1">
+              {t('auth.subtitle')}
             </p>
           </div>
           <div className="w-10 h-10 bg-[#d4deb3] border-2 border-[#1d1b18] flex items-center justify-center shrink-0">
@@ -132,12 +135,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
               setMode('signin');
               setErrorMsg(null);
             }}
-            className={`min-h-[40px] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center gap-1.5 ${
+            className={`min-h-[42px] px-2 py-2 font-pixel-display text-[10px] leading-tight text-center cursor-pointer flex items-center justify-center gap-1.5 ${
               mode === 'signin' ? 'pixel-btn-primary' : 'pixel-btn-surface'
             }`}
           >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>LOG IN</span>
+            <LogIn className="w-3.5 h-3.5 shrink-0" />
+            <span>{t('auth.loginTab')}</span>
           </button>
           <button
             type="button"
@@ -146,18 +149,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
               setMode('signup');
               setErrorMsg(null);
             }}
-            className={`min-h-[40px] font-pixel-display text-[10px] cursor-pointer flex items-center justify-center gap-1.5 ${
+            className={`min-h-[42px] px-2 py-2 font-pixel-display text-[10px] leading-tight text-center cursor-pointer flex items-center justify-center gap-1.5 ${
               mode === 'signup' ? 'pixel-btn-primary' : 'pixel-btn-surface'
             }`}
           >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>SIGN UP</span>
+            <UserPlus className="w-3.5 h-3.5 shrink-0" />
+            <span>{t('auth.signupTab')}</span>
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <label htmlFor="auth-email" className="flex flex-col gap-1">
-            <span className="font-pixel-display text-[9px] text-[#1d1b18]">EMAIL</span>
+            <span className="font-pixel-display text-[9px] text-[#1d1b18]">
+              {t('auth.emailLabel')}
+            </span>
             <input
               id="auth-email"
               name="email"
@@ -167,7 +172,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
               autoComplete="email"
               maxLength={100}
               disabled={pending}
-              placeholder="e.g. you@example.com"
+              placeholder={t('auth.emailPlaceholder')}
               className="w-full min-h-[42px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356]"
               required
             />
@@ -175,7 +180,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
 
           <label htmlFor="auth-password" className="flex flex-col gap-1">
             <span className="font-pixel-display text-[9px] text-[#1d1b18]">
-              PASSWORD (MIN 8)
+              {t('auth.passwordLabel')}
             </span>
             <input
               id="auth-password"
@@ -187,7 +192,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
               minLength={8}
               maxLength={100}
               disabled={pending}
-              placeholder="At least 8 characters"
+              placeholder={t('auth.passwordPlaceholder')}
               className="w-full min-h-[42px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356]"
               required
             />
@@ -196,7 +201,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
           {errorMsg ? (
             <div
               role="alert"
-              className="bg-[#fbe8e5] border-2 border-[#701c11] px-3 py-2 font-pixel-body text-xl text-[#701c11]"
+              className="bg-[#fbe8e5] border-2 border-[#701c11] px-3 py-2 font-pixel-body text-xl leading-snug text-[#701c11]"
             >
               {errorMsg}
             </div>
@@ -205,27 +210,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
           <button
             type="submit"
             disabled={pending}
-            className="pixel-btn-primary w-full min-h-[46px] font-pixel-display text-[11px] cursor-pointer mt-1"
+            className="pixel-btn-primary w-full min-h-[46px] px-3 py-2 font-pixel-display text-[11px] leading-tight cursor-pointer mt-1"
           >
             {pending
-              ? 'PLEASE WAIT...'
+              ? t('auth.pleaseWait')
               : mode === 'signup'
-                ? 'CREATE ACCOUNT'
-                : 'SIGN IN'}
+                ? t('auth.createAccount')
+                : t('auth.signIn')}
           </button>
         </form>
 
         <div className="border-t-2 border-[#d5cdba] pt-3 flex flex-col gap-2">
-          <p className="font-pixel-body text-lg text-[#575045] text-center leading-tight">
-            Want to look around offline first? Demo uses separate local data.
+          <p className="font-pixel-body text-lg text-[#575045] text-center leading-snug">
+            {t('auth.demoNote')}
           </p>
           <button
             type="button"
             disabled={pending}
             onClick={onTryDemo}
-            className="pixel-btn-surface w-full min-h-[42px] font-pixel-display text-[10px] cursor-pointer"
+            className="pixel-btn-surface w-full min-h-[42px] px-3 py-2 font-pixel-display text-[10px] leading-tight cursor-pointer"
           >
-            TRY DEMO
+            {t('common.tryDemo')}
           </button>
         </div>
       </div>

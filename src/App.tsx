@@ -1,4 +1,4 @@
-import { Component, ErrorInfo, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, ErrorInfo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthActions, useAuthToken } from '@convex-dev/auth/react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
@@ -6,6 +6,7 @@ import { Id } from '../convex/_generated/dataModel';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { ClaimMemberScreen } from './components/auth/ClaimMemberScreen';
 import { HouseGateScreen } from './components/auth/HouseGateScreen';
+import { LanguageSelectScreen } from './components/auth/LanguageSelectScreen';
 import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { ChatScreen, ChatSyncAdapter } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
@@ -17,7 +18,9 @@ import {
 } from './components/onboarding/OnboardingScreen';
 import { AskAanganModal } from './components/ask/AskAanganModal';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
+import { SpeechBubbleItem } from './components/sandbox/RoomSpeechBubbles';
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
+import { I18nKey, useI18n } from './i18n/I18nContext';
 import { setSarvamAuthTokenGetter, translateAndSpeakMessage } from './services/sarvamService';
 import { getSavedPets } from './services/storage';
 import {
@@ -75,11 +78,11 @@ import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/it
 import { BottomNavTab } from './types/navigation';
 import { HousePet, SavedPet } from './types/pet';
 
-const NAV_TITLES: Record<BottomNavTab, string> = {
-  home: 'AANGAN',
-  chat: 'CHAT',
-  build: 'BUILD',
-  family: 'FAMILY',
+const NAV_TITLE_KEYS: Record<BottomNavTab, I18nKey> = {
+  home: 'nav.home',
+  chat: 'nav.chat',
+  build: 'nav.build',
+  family: 'nav.family',
 };
 
 interface MemberSyncAdapter {
@@ -122,6 +125,7 @@ function HouseWorkspace({
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
+  const { t, syncFromMemberLanguage } = useI18n();
   const isSyncedAccount = Boolean(syncedMemberAdapter);
   const [onboardingDone, setOnboardingDone] = useState<boolean>(() =>
     isSyncedAccount ? true : hasCompletedOnboarding(),
@@ -147,6 +151,9 @@ function HouseWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [askAanganOpen, setAskAanganOpen] = useState(false);
   const [demoChatVersion, setDemoChatVersion] = useState(0);
+  const [speechBubbles, setSpeechBubbles] = useState<SpeechBubbleItem[]>([]);
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const messagesSeededRef = useRef(false);
 
   const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
@@ -157,6 +164,14 @@ function HouseWorkspace({
   const activeClaimedMemberId = syncedMemberAdapter
     ? syncedMemberAdapter.claimedMemberId
     : getLocalDemoClaimedMemberId(familyMembers);
+
+  const claimedMemberLang = activeClaimedMemberId
+    ? familyMembers.find((member) => member.id === activeClaimedMemberId)?.defaultLanguageCode
+    : undefined;
+
+  useEffect(() => {
+    syncFromMemberLanguage(claimedMemberLang);
+  }, [claimedMemberLang, syncFromMemberLanguage]);
 
   const memberLocations: MemberLocation[] = useMemo(
     () =>
@@ -589,6 +604,77 @@ function HouseWorkspace({
 
   const showHomeRoom = activeNavTab === 'home';
   const showFamilyRoom = activeNavTab === 'family' && resolvedSelectedMember !== null;
+  const isViewingRoom = showHomeRoom || showFamilyRoom;
+  const isViewingRoomRef = useRef(isViewingRoom);
+  isViewingRoomRef.current = isViewingRoom;
+
+  useEffect(() => {
+    if (!syncedChatAdapter || syncedChatAdapter.isLoading) return;
+    const messages = syncedChatAdapter.messages;
+
+    if (!messagesSeededRef.current) {
+      for (const msg of messages) {
+        seenMessageIdsRef.current.add(msg.id);
+      }
+      messagesSeededRef.current = true;
+      return;
+    }
+
+    const freshItems: SpeechBubbleItem[] = [];
+    const now = Date.now();
+    for (const msg of messages) {
+      if (seenMessageIdsRef.current.has(msg.id)) continue;
+      seenMessageIdsRef.current.add(msg.id);
+
+      if (!isViewingRoomRef.current) continue;
+
+      const isOwn =
+        msg.isOwnMessage !== false ||
+        (activeClaimedMemberId !== null && msg.senderMemberId === activeClaimedMemberId);
+      if (isOwn) continue;
+
+      const isRelevantThread =
+        msg.threadId === FAMILY_GROUP_ID ||
+        (activeClaimedMemberId !== null && msg.threadId === activeClaimedMemberId);
+      if (!isRelevantThread) continue;
+
+      const senderKey = msg.senderMemberId ?? msg.senderName ?? 'family';
+      freshItems.push({
+        id: msg.id,
+        senderKey,
+        senderMemberId: msg.senderMemberId ?? null,
+        senderName: msg.senderName || 'Family',
+        text: msg.translatedText,
+        audioUrl: msg.audioUrl ?? null,
+        createdAtMs: now,
+      });
+    }
+
+    if (freshItems.length > 0) {
+      setSpeechBubbles((prev) => {
+        const next = [...prev];
+        for (const item of freshItems) {
+          const existingIndex = next.findIndex((b) => b.senderKey === item.senderKey);
+          if (existingIndex >= 0) {
+            next[existingIndex] = item;
+          } else {
+            next.push(item);
+          }
+        }
+        return next;
+      });
+    }
+  }, [syncedChatAdapter, activeClaimedMemberId]);
+
+  const handleDismissBubble = useCallback((id: string) => {
+    setSpeechBubbles((prev) => prev.filter((bubble) => bubble.id !== id));
+  }, []);
+
+  useEffect(() => {
+    if (!isViewingRoom) {
+      setSpeechBubbles((prev) => (prev.length > 0 ? [] : prev));
+    }
+  }, [isViewingRoom]);
 
   const activeRoomMember =
     activeRoomId === LIVING_ROOM_ID
@@ -698,11 +784,18 @@ function HouseWorkspace({
             myCharacterLocation={myCharacterLocation}
             roomCharacters={currentRoomCharacters}
             onMoveMyCharacter={handleMoveMyCharacter}
+            speechBubbles={speechBubbles}
+            onDismissBubble={handleDismissBubble}
+            familyMembers={familyMembers}
+            isOwner={isHouseOwner}
+            isDemo={mode === 'demo'}
+            onSaveMember={handleSaveFamilyMember}
+            onDeleteMember={handleDeleteFamilyMember}
           />
         ) : (
           <>
             <PixelHeader
-              title={NAV_TITLES[activeNavTab]}
+              title={t(NAV_TITLE_KEYS[activeNavTab])}
               onOpenAskAangan={voiceEnabled ? () => setAskAanganOpen(true) : undefined}
               onOpenSettings={() => setSettingsOpen(true)}
             />
@@ -724,6 +817,7 @@ function HouseWorkspace({
                   members={familyMembers}
                   isOwner={isHouseOwner}
                   claimedMemberId={activeClaimedMemberId}
+                  showPhoneField={mode === 'account'}
                   onSelectMember={(member) => {
                     setSelectedMember(member);
                     setActiveRoomId(member.kind === 'pet' ? LIVING_ROOM_ID : member.id);
@@ -881,6 +975,7 @@ function AccountWorkspace({
   }, []);
   const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
   const claimMember = useMutation(api.members.claimMember);
+  const saveAndClaimMember = useMutation(api.members.saveAndClaimMember);
   const upsertMember = useMutation(api.members.upsertMember);
   const deleteMember = useMutation(api.members.deleteMember);
   const saveAvatar = useMutation(api.members.saveAvatar);
@@ -958,6 +1053,7 @@ function AccountWorkspace({
       (syncedMessages ?? []).map((msg) => ({
         id: msg.id,
         threadId: msg.threadId,
+        senderMemberId: msg.senderMemberId,
         senderName: msg.senderName,
         isOwnMessage: msg.isOwnMessage,
         recipientLabel: msg.recipientLabel,
@@ -1070,16 +1166,13 @@ function AccountWorkspace({
       <ClaimMemberScreen
         houseName={houseInfo.name}
         members={members}
+        avatars={avatarsRecord}
         claimedMemberIds={houseState.claimedMemberIds}
         onClaimMember={async (memberId) => {
           await claimMember({ memberId });
         }}
-        onCreateAndClaimMember={async (member) => {
-          await upsertMember({
-            member,
-            starterTraits: suggestTraitsForMember(member),
-            claimAfterSave: true,
-          });
+        onSaveAndClaimMember={async (member, traits) => {
+          await saveAndClaimMember({ member, traits });
         }}
         onSignOut={onSignOut}
       />
@@ -1237,6 +1330,7 @@ class AccountSyncErrorBoundary extends Component<
 }
 
 function ConvexGate() {
+  const { hasChosenLanguage } = useI18n();
   const { isLoading, isAuthenticated } = useConvexAuth();
   const authToken = useAuthToken();
   const { signOut } = useAuthActions();
@@ -1323,6 +1417,9 @@ function ConvexGate() {
   }
 
   if (!isAuthenticated) {
+    if (!hasChosenLanguage) {
+      return <LanguageSelectScreen />;
+    }
     return <AuthScreen onTryDemo={handleEnterDemo} />;
   }
 
@@ -1334,7 +1431,12 @@ function ConvexGate() {
 }
 
 export default function App({ hasConvex }: { hasConvex: boolean }) {
+  const { hasChosenLanguage } = useI18n();
+
   if (!hasConvex) {
+    if (!hasChosenLanguage) {
+      return <LanguageSelectScreen />;
+    }
     setActiveStorageScope('demo');
     return <HouseWorkspace key="demo" mode="demo" hasConvex={false} />;
   }

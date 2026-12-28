@@ -8,6 +8,7 @@ export type ChatThreadId = typeof FAMILY_GROUP_ID | string;
 export interface ChatMessage {
   id: string;
   threadId: ChatThreadId;
+  senderMemberId?: string | null;
   senderName?: string;
   isOwnMessage?: boolean;
   recipientLabel: string;

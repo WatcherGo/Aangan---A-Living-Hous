@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { ChatMessage, formatMessageTime, getLanguageLabel } from '../../types/chat';
 import { PixelSpeakerOnIcon } from '../pixel/PixelIcons';
 
@@ -13,9 +14,10 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
   isPlaying,
   onTogglePlay,
 }) => {
+  const { t } = useI18n();
   const showOriginal = message.originalText.trim() !== message.translatedText.trim();
   const isOwn = message.isOwnMessage !== false;
-  const senderLabel = isOwn ? 'You' : message.senderName || 'Family';
+  const senderLabel = isOwn ? t('chat.you') : message.senderName || t('chat.familyFallback');
   const hasAudio = Boolean(message.audioUrl || message.audioBase64);
 
   return (
@@ -25,9 +27,13 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
           isOwn ? 'bg-[#fffdf7]' : 'bg-[#f6f2e8]'
         }`}
       >
-        <div className="flex items-center justify-between gap-3 text-[#575045] font-pixel-body text-base sm:text-lg leading-none">
+        <div className="flex items-center justify-between gap-3 text-[#575045] font-pixel-body text-base sm:text-lg leading-tight">
           <span className="truncate">
-            {senderLabel} to {message.recipientLabel} · {getLanguageLabel(message.targetLanguageCode)}
+            {t('chat.sentTo', {
+              sender: senderLabel,
+              recipient: message.recipientLabel,
+              lang: getLanguageLabel(message.targetLanguageCode),
+            })}
           </span>
           <span className="tabular-nums shrink-0">{formatMessageTime(message.createdAtIso)}</span>
         </div>
@@ -38,7 +44,7 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
 
         {showOriginal ? (
           <p className="font-pixel-body text-lg leading-snug text-[#575045] border-t border-[#d5cdba] pt-1.5 break-words">
-            Sent: {message.originalText}
+            {t('chat.sentOriginal', { text: message.originalText })}
           </p>
         ) : null}
 
@@ -47,12 +53,18 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
             type="button"
             disabled={!hasAudio}
             onClick={() => onTogglePlay(message)}
-            className={`min-h-[40px] px-3 flex items-center gap-2 font-pixel-display text-[9px] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
+            className={`min-h-[40px] px-3 py-1.5 flex items-center gap-2 font-pixel-display text-[9px] leading-tight shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
               isPlaying ? 'pixel-btn-primary' : 'bg-[#d4deb3] text-[#1e2819] border-2 border-[#1d1b18] hover:bg-[#c6d39d]'
             }`}
           >
-            <PixelSpeakerOnIcon className="w-3.5 h-3.5" />
-            <span>{isPlaying ? 'STOP AUDIO' : hasAudio ? 'PLAY VOICE' : 'NO AUDIO'}</span>
+            <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {isPlaying
+                ? t('chat.stopAudio')
+                : hasAudio
+                  ? t('chat.playVoice')
+                  : t('chat.noAudio')}
+            </span>
           </button>
         </div>
       </article>

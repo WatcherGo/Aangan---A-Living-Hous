@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, LogIn, LogOut } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import { PixelCloseIcon } from '../pixel/PixelIcons';
 
 export interface HouseAccountInfo {
@@ -29,6 +30,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onExitDemo,
   onClose,
 }) => {
+  const { language, languages, setLanguage, t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -152,6 +154,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
           </div>
         )}
+
+        <div className="mt-4 bg-[#eae4d3] border-2 border-[#1d1b18] p-3 flex flex-col gap-2">
+          <span className="font-pixel-display text-[9px] text-[#575045] uppercase">
+            {t('lang.settingsLabel')}
+          </span>
+          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t('lang.settingsLabel')}>
+            {languages.map((option) => {
+              const active = language === option.code;
+              return (
+                <button
+                  key={option.code}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setLanguage(option.code, true)}
+                  className={`min-h-[40px] px-2 py-1.5 border-2 border-[#1d1b18] font-pixel-body text-lg leading-tight font-semibold text-center cursor-pointer ${
+                    active ? 'pixel-btn-primary' : 'pixel-btn-surface'
+                  }`}
+                >
+                  {option.nativeLabel}
+                </button>
+              );
+            })}
+          </div>
+          <p className="font-pixel-body text-lg text-[#575045] leading-snug">
+            {t('lang.intro')}
+          </p>
+        </div>
 
         <div className="mt-4 flex flex-col gap-2">
 

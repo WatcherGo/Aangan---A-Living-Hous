@@ -59,6 +59,7 @@ export default defineSchema({
     defaultLanguageCode: v.string(),
     voiceSpeaker: v.union(v.literal('priya'), v.literal('shubh')),
     roomColors: v.optional(roomColorsValidator),
+    phoneNumber: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index('by_houseId', ['houseId'])

@@ -52,6 +52,35 @@ export interface FamilyMember {
   defaultLanguageCode: SarvamLanguageCode;
   voiceSpeaker: 'priya' | 'shubh';
   roomColors?: RoomColorOverrides;
+  phoneNumber?: string;
+}
+
+const E164_PHONE_RE = /^\+[1-9]\d{6,14}$/;
+
+export function parseE164PhoneInput(
+  raw: string,
+): { ok: true; value: string } | { ok: false; error: string } {
+  const compact = raw.replace(/[\s().-]+/g, '');
+  if (!compact) {
+    return { ok: true, value: '' };
+  }
+  if (!E164_PHONE_RE.test(compact)) {
+    return {
+      ok: false,
+      error: 'Include country code, e.g. +919876543210.',
+    };
+  }
+  return { ok: true, value: compact };
+}
+
+export function buildTelHref(phoneNumber?: string): string | null {
+  if (!phoneNumber || !E164_PHONE_RE.test(phoneNumber)) return null;
+  return `tel:${phoneNumber}`;
+}
+
+export function buildWhatsAppHref(phoneNumber?: string): string | null {
+  if (!phoneNumber || !E164_PHONE_RE.test(phoneNumber)) return null;
+  return `https://wa.me/${phoneNumber.slice(1)}`;
 }
 
 export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [

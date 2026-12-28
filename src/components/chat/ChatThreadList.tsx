@@ -1,9 +1,9 @@
 import React from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   ChatMessage,
   ChatThreadId,
   FAMILY_GROUP_ID,
-  FAMILY_GROUP_NAME,
   formatMessageTime,
   getLanguageLabel,
 } from '../../types/chat';
@@ -32,17 +32,18 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
   messages,
   onSelectThread,
 }) => {
+  const { t } = useI18n();
   const groupLast = getLastMessage(messages, FAMILY_GROUP_ID);
   const groupSelected = activeThreadId === FAMILY_GROUP_ID;
 
   return (
     <aside
-      aria-label="Conversations"
+      aria-label={t('chat.conversationsAria')}
       className="flex flex-col min-h-0 h-full bg-[#f6f2e8] md:border-r-2 md:border-[#1d1b18] overflow-y-auto"
     >
       <div className="px-3.5 py-2.5 border-b-2 border-[#1d1b18] bg-[#eae4d3] shrink-0">
-        <span className="font-pixel-display text-[10px] tracking-wide text-[#575045]">
-          SHARED GROUP
+        <span className="font-pixel-display text-[10px] tracking-wide text-[#575045] leading-tight">
+          {t('chat.sharedGroup')}
         </span>
       </div>
 
@@ -69,8 +70,8 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
 
           <div className="flex flex-col gap-0.5 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-pixel-display text-[10px] sm:text-[11px] truncate">
-                {FAMILY_GROUP_NAME}
+              <span className="font-pixel-display text-[10px] sm:text-[11px] truncate leading-tight">
+                {t('chat.familyGroup')}
               </span>
             </div>
             <span
@@ -78,7 +79,9 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
                 groupSelected ? 'text-[#d5cdba]' : 'text-[#575045]'
               }`}
             >
-              {groupLast ? groupLast.translatedText : `${members.length} members · All together`}
+              {groupLast
+                ? groupLast.translatedText
+                : t('chat.groupEmptySubtitle', { count: members.length })}
             </span>
           </div>
         </div>
@@ -99,8 +102,8 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
       </button>
 
       <div className="px-3.5 py-2 border-b-2 border-[#1d1b18] bg-[#eae4d3] shrink-0">
-        <span className="font-pixel-display text-[10px] tracking-wide text-[#575045]">
-          DIRECT MESSAGES
+        <span className="font-pixel-display text-[10px] tracking-wide text-[#575045] leading-tight">
+          {t('chat.directMessages')}
         </span>
       </div>
 
@@ -132,7 +135,7 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
                   </div>
 
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="font-pixel-display text-[10px] truncate">
+                    <span className="font-pixel-display text-[10px] truncate leading-tight">
                       {member.name}
                     </span>
                     <span
@@ -142,7 +145,10 @@ export const ChatThreadList: React.FC<ChatThreadListProps> = ({
                     >
                       {lastMsg
                         ? lastMsg.translatedText
-                        : `${member.relation} · ${getLanguageLabel(member.defaultLanguageCode)}`}
+                        : t('chat.memberSubtitle', {
+                            relation: member.relation,
+                            lang: getLanguageLabel(member.defaultLanguageCode),
+                          })}
                     </span>
                   </div>
                 </div>

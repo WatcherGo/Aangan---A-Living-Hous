@@ -20,6 +20,7 @@ export interface LivingRoomDetailsOptions {
 
 export interface LivingRoomDetailsController {
   update: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
+  phoneHitBox: THREE.Mesh;
 }
 
 function makeMetalMat(
@@ -697,6 +698,218 @@ export function buildLivingRoomDetails(
   addBlock(keyStrip, 0.02, 0.045, 0.045, 0.048, -0.02, -0.12, brassMat, false, false);
   roomGroup.add(keyStrip);
 
+  // ---------------------------------------------------------------------------
+  // 10. Heroic Vintage Crimson Rotary Telephone on Oak Wall Shelf (below clock)
+  // ---------------------------------------------------------------------------
+  const makeRotaryDialTexture = (): THREE.CanvasTexture => {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const cx = size / 2;
+      const cy = size / 2;
+      // Outer dark rim shadow
+      ctx.fillStyle = '#2A231E';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 62, 0, Math.PI * 2);
+      ctx.fill();
+      // Cream dial backing plate
+      ctx.fillStyle = '#FAF4E6';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+      ctx.fill();
+      // Subtle metallic inner ring track
+      ctx.strokeStyle = '#C9BC9F';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 39, 0, Math.PI * 2);
+      ctx.stroke();
+      // 10 iconic rotary finger holes in classic arc
+      for (let i = 0; i < 10; i++) {
+        const angle = -Math.PI * 0.15 - i * 0.48;
+        const hx = cx + Math.cos(angle) * 39;
+        const hy = cy + Math.sin(angle) * 39;
+        ctx.fillStyle = '#1D1B18';
+        ctx.beginPath();
+        ctx.arc(hx, hy, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#E8DFC8';
+        ctx.beginPath();
+        ctx.arc(hx, hy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Red center emblem with brass ring
+      ctx.fillStyle = '#C92A2A';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#D8B05A';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#FAF4E6';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.needsUpdate = true;
+    return tracker.trackTexture(tex);
+  };
+
+  const phoneRedGloss = tracker.makeMat('#D12E28', {
+    roughness: 0.24,
+    emissive: '#3D0806',
+    emissiveIntensity: 0.18,
+  });
+  const phoneRedDark = tracker.makeMat('#8E1C18', { roughness: 0.3 });
+  const phoneBakelite = makeMetalMat(tracker, '#1E1D21', 0.26, 0.2);
+  const dialFaceMat = tracker.makeMat('#FFFFFF', {
+    roughness: 0.28,
+    map: makeRotaryDialTexture(),
+  });
+  const dialSideMat = tracker.makeMat('#EFE8D8', { roughness: 0.32 });
+
+  const phoneGroup = new THREE.Group();
+  phoneGroup.position.set(2.3, 1.28, -3.14);
+
+  // Deep oak wall shelf + walnut mounting backplate + iron corbel brackets
+  addBlock(phoneGroup, 0.62, 0.22, 0.045, 0, 0.08, 0.022, darkWalnut, true, true);
+  addBlock(phoneGroup, 0.64, 0.032, 0.055, 0, 0.196, 0.028, warmOak, true, true);
+  for (const rx of [-0.26, 0.26]) {
+    for (const ry of [0.045, 0.145]) {
+      addBlock(phoneGroup, 0.024, 0.024, 0.018, rx, ry, 0.048, brassMat, false, false);
+    }
+  }
+  addBlock(phoneGroup, 0.66, 0.055, 0.44, 0, 0, 0.22, warmOak, true, true);
+  addBlock(phoneGroup, 0.68, 0.038, 0.03, 0, -0.01, 0.44, darkWalnut, true, true);
+  for (const bx of [-0.23, 0.23]) {
+    addBlock(phoneGroup, 0.04, 0.18, 0.035, bx, -0.105, 0.022, darkIronMat, true, true);
+    addBlock(phoneGroup, 0.04, 0.035, 0.34, bx, -0.045, 0.17, darkIronMat, true, true);
+    const strut = addBlock(phoneGroup, 0.032, 0.032, 0.26, bx, -0.11, 0.16, darkIronMat, true, true);
+    strut.rotation.x = 0.62;
+  }
+
+  // Sculpted vintage red cradle phone angled slightly toward the diorama camera (+X, +Z)
+  const phoneBody = new THREE.Group();
+  phoneBody.position.set(0, 0.028, 0.22);
+  phoneBody.rotation.y = 0.28;
+
+  // Brass corner feet + dark crimson bevel plinth + main glossy crimson body
+  for (const fx of [-0.16, 0.16]) {
+    for (const fz of [-0.11, 0.11]) {
+      addBlock(phoneBody, 0.046, 0.022, 0.046, fx, 0.011, fz, brassMat, false, true);
+    }
+  }
+  addBlock(phoneBody, 0.42, 0.048, 0.3, 0, 0.044, 0, phoneRedDark, true, true);
+  addBlock(phoneBody, 0.38, 0.13, 0.26, 0, 0.125, -0.01, phoneRedGloss, true, true);
+  addBlock(phoneBody, 0.39, 0.02, 0.02, 0, 0.068, 0.138, brassMat, false, false);
+
+  // Subtle green ready indicator & mini cream card strip on front plinth
+  addBlock(phoneBody, 0.032, 0.028, 0.018, -0.145, 0.046, 0.154, tvLedMat, false, false);
+  addBlock(phoneBody, 0.13, 0.03, 0.014, 0.085, 0.046, 0.152, creamMat, false, true);
+
+  // Rear elevated deck (supports cradle forks) + angled front slope (supports dial)
+  addBlock(phoneBody, 0.35, 0.1, 0.14, 0, 0.225, -0.065, phoneRedGloss, true, true);
+  const frontSlope = addBlock(phoneBody, 0.34, 0.09, 0.19, 0, 0.175, 0.055, phoneRedGloss, true, true);
+  frontSlope.rotation.x = 0.56;
+
+  // Prominent angled ivory rotary dial facing up and forward (+Z) toward camera
+  const dialPivot = new THREE.Group();
+  dialPivot.position.set(0, 0.215, 0.088);
+  dialPivot.rotation.x = 0.56;
+
+  const dialRim = new THREE.Mesh(
+    tracker.trackGeometry(new THREE.CylinderGeometry(0.118, 0.128, 0.032, 16)),
+    brassMat,
+  );
+  dialRim.castShadow = true;
+  dialRim.receiveShadow = true;
+  dialPivot.add(dialRim);
+
+  const dialDisc = new THREE.Mesh(
+    tracker.trackGeometry(new THREE.CylinderGeometry(0.105, 0.105, 0.018, 16)),
+    [dialSideMat, dialFaceMat, dialSideMat],
+  );
+  dialDisc.position.y = 0.018;
+  dialPivot.add(dialDisc);
+
+  // Brass finger-stop tab at bottom-right of rotary wheel
+  addBlock(dialPivot, 0.028, 0.028, 0.014, 0.072, 0.032, 0.062, brassMat, false, false);
+  phoneBody.add(dialPivot);
+
+  // Twin gleaming brass ringer bells + center striker hammer
+  const bellGeo = tracker.trackGeometry(new THREE.CylinderGeometry(0.048, 0.082, 0.068, 12));
+  for (const side of [-1, 1]) {
+    const bellGroup = new THREE.Group();
+    bellGroup.position.set(side * 0.145, 0.285, 0.025);
+    bellGroup.rotation.x = 0.45;
+    const dome = new THREE.Mesh(bellGeo, brassMat);
+    dome.castShadow = true;
+    dome.receiveShadow = true;
+    bellGroup.add(dome);
+    addBlock(bellGroup, 0.028, 0.028, 0.028, 0, 0.044, 0, darkIronMat, false, false);
+    phoneBody.add(bellGroup);
+  }
+  addBlock(phoneBody, 0.018, 0.055, 0.018, 0, 0.285, 0.03, darkIronMat, false, false);
+  addBlock(phoneBody, 0.034, 0.034, 0.034, 0, 0.312, 0.035, brassMat, false, false);
+
+  // Tall brass cradle forks holding the wide curved handset
+  for (const side of [-1, 1]) {
+    addBlock(phoneBody, 0.036, 0.09, 0.036, side * 0.115, 0.305, -0.065, brassMat, true, true);
+    addBlock(phoneBody, 0.042, 0.022, 0.095, side * 0.115, 0.345, -0.065, brassMat, true, true);
+    addBlock(phoneBody, 0.042, 0.038, 0.018, side * 0.115, 0.365, -0.105, brassMat, false, false);
+    addBlock(phoneBody, 0.042, 0.038, 0.018, side * 0.115, 0.365, -0.025, brassMat, false, false);
+  }
+
+  // Wide iconic curved vintage handset (0.66m span across top, flared red bell cups + brass collars)
+  addBlock(phoneBody, 0.38, 0.062, 0.075, 0, 0.382, -0.065, phoneRedGloss, true, true);
+  for (const side of [-1, 1]) {
+    const arm = addBlock(phoneBody, 0.13, 0.056, 0.072, side * 0.2, 0.358, -0.06, phoneRedGloss, true, true);
+    arm.rotation.z = side * -0.38;
+    addBlock(phoneBody, 0.034, 0.072, 0.084, side * 0.232, 0.338, -0.055, brassMat, false, true);
+    addBlock(phoneBody, 0.115, 0.065, 0.115, side * 0.275, 0.315, -0.05, phoneRedGloss, true, true);
+    addBlock(phoneBody, 0.145, 0.055, 0.145, side * 0.275, 0.275, -0.05, phoneRedDark, true, true);
+    addBlock(phoneBody, 0.13, 0.022, 0.13, side * 0.275, 0.242, -0.05, phoneBakelite, false, false);
+  }
+
+  // Chunky looping black coiled handset cord linking left cup down to side brass jack
+  addBlock(phoneBody, 0.04, 0.04, 0.04, -0.2, 0.095, 0.02, brassMat, false, false);
+  const cordCoils: [number, number, number][] = [
+    [-0.275, 0.205, -0.03],
+    [-0.31, 0.165, -0.01],
+    [-0.285, 0.125, 0.01],
+    [-0.315, 0.085, 0.025],
+    [-0.275, 0.055, 0.03],
+    [-0.235, 0.075, 0.025],
+  ];
+  for (const [cx, cy, cz] of cordCoils) {
+    addBlock(phoneBody, 0.042, 0.04, 0.042, cx, cy, cz, phoneBakelite, true, true);
+  }
+
+  phoneGroup.add(phoneBody);
+
+  // Generous invisible tap target covering shelf, dial, bells, and handset
+  const phoneHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  tracker.materials.push(phoneHitMat);
+  const phoneHitBox = new THREE.Mesh(
+    tracker.trackGeometry(new THREE.BoxGeometry(0.84, 0.64, 0.56)),
+    phoneHitMat,
+  );
+  phoneHitBox.position.set(0, 0.18, 0.2);
+  phoneGroup.add(phoneHitBox);
+  roomGroup.add(phoneGroup);
+
   let lastSecond = -1;
   const syncClock = () => {
     const now = new Date();
@@ -732,5 +945,5 @@ export function buildLivingRoomDetails(
     chimeGroup.rotation.z = Math.sin(elapsedSec * 1.4) * 0.022;
   };
 
-  return { update };
+  return { update, phoneHitBox };
 }

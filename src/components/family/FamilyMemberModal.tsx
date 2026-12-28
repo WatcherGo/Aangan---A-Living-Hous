@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import { ROOM_THEME_PRESETS } from '../../services/familyMembersStorage';
 import {
   FamilyMember,
+  parseE164PhoneInput,
   SARVAM_LANGUAGES,
   SarvamLanguageCode,
 } from '../../types/family';
 
 interface FamilyMemberModalProps {
   initialMember?: FamilyMember | null;
+  showPhoneField?: boolean;
+  focusPhone?: boolean;
   onSave: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
   onDelete?: (memberId: string) => Promise<void> | void;
   onClose: () => void;
@@ -36,6 +39,8 @@ function createMemberId(name: string): string {
 
 export const FamilyMemberModal: React.FC<FamilyMemberModalProps> = ({
   initialMember,
+  showPhoneField = true,
+  focusPhone = false,
   onSave,
   onDelete,
   onClose,
@@ -43,6 +48,7 @@ export const FamilyMemberModal: React.FC<FamilyMemberModalProps> = ({
   const isNew = !initialMember;
   const [name, setName] = useState(initialMember?.name ?? '');
   const [relation, setRelation] = useState(initialMember?.relation ?? '');
+  const [phoneInput, setPhoneInput] = useState(initialMember?.phoneNumber ?? '');
   const [languageCode, setLanguageCode] = useState<SarvamLanguageCode>(
     initialMember?.defaultLanguageCode ?? 'en-IN',
   );
@@ -74,6 +80,16 @@ export const FamilyMemberModal: React.FC<FamilyMemberModalProps> = ({
       setErrorMsg('Enter a relation.');
       return;
     }
+    let phoneNumberPatch: { phoneNumber: string } | Record<string, never> = {};
+    if (showPhoneField) {
+      const parsedPhone = parseE164PhoneInput(phoneInput);
+      if (!parsedPhone.ok) {
+        setErrorMsg(parsedPhone.error);
+        return;
+      }
+      // Explicitly send '' when emptied so Convex clears a previously saved number.
+      phoneNumberPatch = { phoneNumber: parsedPhone.value };
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -86,6 +102,7 @@ export const FamilyMemberModal: React.FC<FamilyMemberModalProps> = ({
         defaultLanguageCode: languageCode,
         voiceSpeaker,
         roomColors: selectedTheme.roomColors,
+        ...phoneNumberPatch,
       };
       await onSave(member, isNew);
       onClose();
@@ -188,6 +205,28 @@ export const FamilyMemberModal: React.FC<FamilyMemberModalProps> = ({
             ))}
           </div>
         </div>
+
+        {showPhoneField ? (
+          <label className="flex flex-col gap-1">
+            <span className="font-pixel-display text-[8px] text-[#575045] uppercase">
+              PHONE (OPTIONAL)
+            </span>
+            <input
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              autoFocus={focusPhone}
+              value={phoneInput}
+              maxLength={24}
+              placeholder="+919876543210"
+              onChange={(e) => setPhoneInput(e.target.value)}
+              className="bg-white border-2 border-[#1d1b18] px-2.5 py-2 font-pixel-body text-xl text-[#1d1b18] focus:outline-none"
+            />
+            <span className="font-pixel-body text-base leading-tight text-[#575045]">
+              With country code. Leave blank to clear.
+            </span>
+          </label>
+        ) : null}
 
         <div className="grid grid-cols-2 gap-2">
           <label className="flex flex-col gap-1">
