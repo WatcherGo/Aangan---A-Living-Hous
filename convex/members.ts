@@ -771,6 +771,28 @@ export const deleteMember = mutation({
       }
     }
 
+    const roomMemories = await ctx.db
+      .query('memories')
+      .withIndex('by_houseId_roomId', (q) =>
+        q.eq('houseId', houseId).eq('roomId', memberId),
+      )
+      .collect();
+    for (const memory of roomMemories) {
+      await ctx.db.delete(memory._id);
+      try {
+        await ctx.storage.delete(memory.imageStorageId);
+      } catch {
+        // Ignore storage cleanup error
+      }
+      if (memory.voiceAudioStorageId) {
+        try {
+          await ctx.storage.delete(memory.voiceAudioStorageId);
+        } catch {
+          // Ignore storage cleanup error
+        }
+      }
+    }
+
     return null;
   },
 });

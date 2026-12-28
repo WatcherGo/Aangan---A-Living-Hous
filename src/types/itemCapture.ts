@@ -42,10 +42,13 @@ export interface ItemModelResponse {
   parts: VoxelModelPart[];
 }
 
+export type FrameSlotId = 'frame_left' | 'frame_right';
+
 export interface ItemVoiceStory {
   transcript: string;
   languageCode: string;
   recordedAtIso: string;
+  recordedByName?: string | null;
 }
 
 export interface PlacedRoomItem {
@@ -53,9 +56,15 @@ export interface PlacedRoomItem {
   roomId: string;
   name: string;
   spot: ItemSpot;
+  slotId?: string;
   pngDataUrl: string;
   modelParts?: VoxelModelPart[];
   story?: ItemVoiceStory;
+  voiceAudioUrl?: string | null;
+  creatorName?: string;
+  isMemory?: boolean;
+  canDelete?: boolean;
+  canEditVoice?: boolean;
   x: number;
   y: number;
   z: number;
@@ -66,6 +75,8 @@ export interface PendingItemPlacement {
   roomId: string;
   name: string;
   spot: ItemSpot;
+  slotId?: string;
   pngDataUrl: string;
   modelParts?: VoxelModelPart[];
+  isMemory?: boolean;
 }

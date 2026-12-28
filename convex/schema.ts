@@ -164,4 +164,30 @@ export default defineSchema({
   })
     .index('by_houseId', ['houseId'])
     .index('by_houseId_memberId', ['houseId', 'memberId']),
+  memories: defineTable({
+    houseId: v.id('houses'),
+    kind: v.union(v.literal('frame'), v.literal('shelf')),
+    roomId: v.string(),
+    slotId: v.string(),
+    x: v.number(),
+    y: v.number(),
+    z: v.number(),
+    title: v.string(),
+    imageStorageId: v.id('_storage'),
+    createdByUserId: v.id('users'),
+    createdByMemberId: v.optional(v.string()),
+    creatorName: v.string(),
+    voiceAudioStorageId: v.optional(v.id('_storage')),
+    voiceTranscript: v.optional(v.string()),
+    voiceLanguageCode: v.optional(v.string()),
+    voiceRecordedByUserId: v.optional(v.id('users')),
+    voiceRecordedByMemberId: v.optional(v.string()),
+    voiceRecordedByName: v.optional(v.string()),
+    voiceRecordedAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index('by_houseId_createdAt', ['houseId', 'createdAt'])
+    .index('by_houseId_roomId', ['houseId', 'roomId'])
+    .index('by_houseId_roomId_slotId', ['houseId', 'roomId', 'slotId']),
 });

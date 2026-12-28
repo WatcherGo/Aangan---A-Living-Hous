@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
 import { transcribeAudioClip, translateAndSpeakMessage } from '../../services/sarvamService';
 import { SARVAM_LANGUAGES, SarvamLanguageCode } from '../../types/family';
@@ -13,8 +14,9 @@ import {
 interface ItemStoryPanelProps {
   item: PlacedRoomItem;
   voiceEnabled?: boolean;
+  maxChars?: number;
   onClose: () => void;
-  onSaveStory: (id: string, story: ItemVoiceStory) => void;
+  onSaveStory: (id: string, story: ItemVoiceStory, audioBlob?: Blob) => Promise<void> | void;
   onDeleteItem: (id: string) => void;
 }
 
@@ -29,16 +31,20 @@ function resolveDefaultLanguage(languageCode?: string): SarvamLanguageCode {
 export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   item,
   voiceEnabled = true,
+  maxChars = 1000,
   onClose,
   onSaveStory,
   onDeleteItem,
 }) => {
+  const { t } = useI18n();
   const [targetLanguage, setTargetLanguage] = useState<SarvamLanguageCode>(() =>
     resolveDefaultLanguage(item.story?.languageCode),
   );
   const [translatedText, setTranslatedText] = useState<string | null>(null);
-  const [loadingAudio, setLoadingAudio] = useState(false);
-  const [playingAudio, setPlayingAudio] = useState(false);
+  const [loadingOriginal, setLoadingOriginal] = useState(false);
+  const [playingOriginal, setPlayingOriginal] = useState(false);
+  const [loadingTranslate, setLoadingTranslate] = useState(false);
+  const [playingTranslate, setPlayingTranslate] = useState(false);
   const [uploadingAudio, setUploadingAudio] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -54,8 +60,10 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
       audioRef.current.onerror = null;
       audioRef.current = null;
     }
-    setPlayingAudio(false);
-    setLoadingAudio(false);
+    setPlayingOriginal(false);
+    setLoadingOriginal(false);
+    setPlayingTranslate(false);
+    setLoadingTranslate(false);
   }, []);
 
   useEffect(() => {
@@ -75,14 +83,23 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
 
   const { recording, transcribing, toggleRecording } = useVoiceRecorder({
     maxDurationMs: 25000,
-    onTranscribed: (result) => {
+    uploadAudio: async (audioBlob) => {
+      const result = await transcribeAudioClip(audioBlob);
+      const clipped = result.transcript.trim().slice(0, maxChars);
+      await onSaveStory(
+        item.id,
+        {
+          transcript: clipped,
+          languageCode: result.languageCode,
+          recordedAtIso: new Date().toISOString(),
+        },
+        audioBlob,
+      );
+      return { ...result, transcript: clipped };
+    },
+    onTranscribed: () => {
       setErrorMessage(null);
       setTranslatedText(null);
-      onSaveStory(item.id, {
-        transcript: result.transcript,
-        languageCode: result.languageCode,
-        recordedAtIso: new Date().toISOString(),
-      });
     },
     onError: (message) => {
       setErrorMessage(message);
@@ -90,18 +107,18 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   });
 
   const handleRecordClick = () => {
-    if (!voiceEnabled) return;
+    if (!voiceEnabled || item.canEditVoice === false) return;
     stopAudio();
     setErrorMessage(null);
     void toggleRecording();
   };
 
   const handleAudioFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (!voiceEnabled) return;
+    if (!voiceEnabled || item.canEditVoice === false) return;
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      setErrorMessage('Audio clip must be 10 MB or smaller.');
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMessage('Audio clip must be 5 MB or smaller.');
       return;
     }
 
@@ -111,16 +128,22 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     try {
       const result = await transcribeAudioClip(file);
       if (!mountedRef.current) return;
+      const clipped = result.transcript.trim().slice(0, maxChars);
+      await onSaveStory(
+        item.id,
+        {
+          transcript: clipped,
+          languageCode: result.languageCode,
+          recordedAtIso: new Date().toISOString(),
+        },
+        file,
+      );
+      if (!mountedRef.current) return;
       setTranslatedText(null);
-      onSaveStory(item.id, {
-        transcript: result.transcript,
-        languageCode: result.languageCode,
-        recordedAtIso: new Date().toISOString(),
-      });
     } catch (err) {
       if (!mountedRef.current) return;
       setErrorMessage(
-        err instanceof Error ? err.message : 'Could not transcribe uploaded audio clip.',
+        err instanceof Error ? err.message : 'Could not save uploaded voice note.',
       );
     } finally {
       if (mountedRef.current) {
@@ -129,19 +152,72 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     }
   };
 
-  const handlePlayClick = async () => {
+  const handlePlayOriginalClick = async () => {
+    if (playingOriginal || loadingOriginal) {
+      stopAudio();
+      return;
+    }
+    const audioUrl = item.voiceAudioUrl;
+    if (!audioUrl) return;
+
+    stopAudio();
+    setErrorMessage(null);
+    setLoadingOriginal(true);
+    const reqId = playRequestIdRef.current;
+
+    try {
+      const audio = new Audio(audioUrl);
+      audioRef.current = audio;
+
+      audio.onended = () => {
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+        }
+        if (mountedRef.current) {
+          setPlayingOriginal(false);
+        }
+      };
+
+      audio.onerror = () => {
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+        }
+        if (mountedRef.current) {
+          setLoadingOriginal(false);
+          setPlayingOriginal(false);
+          setErrorMessage('Could not play original voice note.');
+        }
+      };
+
+      await audio.play();
+      if (!mountedRef.current || playRequestIdRef.current !== reqId) {
+        audio.pause();
+        return;
+      }
+      setLoadingOriginal(false);
+      setPlayingOriginal(true);
+    } catch (err) {
+      if (!mountedRef.current || playRequestIdRef.current !== reqId) return;
+      stopAudio();
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not play original voice note.',
+      );
+    }
+  };
+
+  const handleTranslatePlayClick = async () => {
     if (!voiceEnabled) return;
-    if (playingAudio || loadingAudio) {
+    if (playingTranslate || loadingTranslate) {
       stopAudio();
       return;
     }
     const transcript = item.story?.transcript?.trim();
     if (!transcript) return;
 
+    stopAudio();
     setErrorMessage(null);
-    setLoadingAudio(true);
-    const reqId = playRequestIdRef.current + 1;
-    playRequestIdRef.current = reqId;
+    setLoadingTranslate(true);
+    const reqId = playRequestIdRef.current;
 
     try {
       const result = await translateAndSpeakMessage({
@@ -161,7 +237,7 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
           audioRef.current = null;
         }
         if (mountedRef.current) {
-          setPlayingAudio(false);
+          setPlayingTranslate(false);
         }
       };
 
@@ -170,19 +246,19 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
           audioRef.current = null;
         }
         if (mountedRef.current) {
-          setPlayingAudio(false);
-          setErrorMessage('Could not play generated voice audio.');
+          setPlayingTranslate(false);
+          setErrorMessage('Could not play translated voice audio.');
         }
       };
 
-      setLoadingAudio(false);
-      setPlayingAudio(true);
+      setLoadingTranslate(false);
+      setPlayingTranslate(true);
       await audio.play();
     } catch (err) {
       if (!mountedRef.current || playRequestIdRef.current !== reqId) return;
       stopAudio();
       setErrorMessage(
-        err instanceof Error ? err.message : 'Could not translate and play voice story.',
+        err instanceof Error ? err.message : 'Could not translate and play voice note.',
       );
     }
   };
@@ -198,21 +274,30 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   };
 
   const hasStory = Boolean(item.story?.transcript?.trim());
+  const hasOriginalAudio = Boolean(item.voiceAudioUrl);
+  const canEditVoice = item.canEditVoice !== false;
+  const canDelete = item.canDelete !== false;
+  const busySaving = transcribing || uploadingAudio;
 
   return (
     <div
       role="dialog"
       aria-label={`Voice story for ${item.name}`}
-      className="absolute bottom-2 inset-x-3 z-30 bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2 max-w-[420px] sm:left-auto sm:right-3 sm:w-[340px]"
+      className="absolute bottom-2 inset-x-3 z-30 bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2 max-w-[420px] sm:left-auto sm:right-3 sm:w-[356px]"
     >
       <div className="flex items-center justify-between gap-2 border-b border-[#1d1b18] pb-1.5">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span className="font-pixel-display text-[9px] text-[#1d1b18] uppercase truncate">
             {item.name}
           </span>
-          {item.story?.languageCode ? (
+          {item.story?.languageCode && item.story.languageCode !== 'unknown' ? (
             <span className="bg-[#d5cdba] border border-[#1d1b18] px-1 py-0.5 font-pixel-display text-[6px] text-[#1d1b18] uppercase shrink-0">
               {item.story.languageCode}
+            </span>
+          ) : null}
+          {item.story?.recordedByName ? (
+            <span className="font-pixel-body text-sm leading-none text-[#575045] truncate shrink-0">
+              {t('story.recordedBy', { name: item.story.recordedByName })}
             </span>
           ) : null}
         </div>
@@ -226,14 +311,14 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
         </button>
       </div>
 
-      <div className="bg-white border border-[#1d1b18] px-2 py-1.5 max-h-[84px] overflow-y-auto">
+      <div className="bg-white border border-[#1d1b18] px-2 py-1.5 max-h-[88px] overflow-y-auto">
         {hasStory ? (
           <p className="font-pixel-body text-base leading-snug text-[#1d1b18] break-words">
             {item.story?.transcript}
           </p>
         ) : (
           <p className="font-pixel-body text-base leading-snug text-[#575045]">
-            No story recorded yet.
+            {t('story.noStory')}
           </p>
         )}
         {translatedText ? (
@@ -249,94 +334,138 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
         </p>
       ) : null}
 
-      {voiceEnabled ? (
-        <>
-          <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Original voice playback (no Sarvam quota required) + Translate & Play */}
+      {(hasOriginalAudio || (voiceEnabled && hasStory)) ? (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {hasOriginalAudio ? (
             <button
               type="button"
-              onClick={handleRecordClick}
-              disabled={transcribing || uploadingAudio}
+              onClick={() => void handlePlayOriginalClick()}
+              disabled={recording || busySaving}
               className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                recording
-                  ? 'bg-[#b93524] text-white'
-                  : 'pixel-btn-surface text-[#1d1b18]'
-              }`}
-            >
-              <PixelMicIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {transcribing || uploadingAudio ? 'SAVING...' : recording ? 'STOP' : 'RECORD'}
-              </span>
-            </button>
-
-            <select
-              aria-label="Playback language"
-              value={targetLanguage}
-              onChange={(event) => {
-                setTargetLanguage(event.target.value as SarvamLanguageCode);
-                setTranslatedText(null);
-              }}
-              disabled={!hasStory || recording || transcribing || uploadingAudio}
-              className="min-h-[32px] flex-1 min-w-[96px] bg-white border-2 border-[#1d1b18] px-1.5 font-pixel-body text-base text-[#1d1b18] disabled:opacity-60"
-            >
-              {SARVAM_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.label}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => void handlePlayClick()}
-              disabled={!hasStory || recording || transcribing || uploadingAudio}
-              className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                playingAudio || loadingAudio
+                playingOriginal || loadingOriginal
                   ? 'bg-[#1d1b18] text-[#f6f2e8]'
-                  : 'pixel-btn-surface text-[#1d1b18]'
+                  : 'bg-[#f4b41b] text-[#1d1b18]'
               }`}
             >
               <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
               <span>
-                {loadingAudio ? 'WAIT...' : playingAudio ? 'STOP' : 'PLAY'}
+                {loadingOriginal
+                  ? t('story.wait')
+                  : playingOriginal
+                    ? t('story.stopOriginal')
+                    : t('story.playOriginal')}
               </span>
             </button>
-          </div>
+          ) : null}
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <input
-              type="file"
-              accept="audio/*"
-              disabled={recording || transcribing || uploadingAudio}
-              onClick={(event) => {
-                event.currentTarget.value = '';
-              }}
-              onChange={(event) => void handleAudioFileSelected(event)}
-              aria-label="Upload audio clip for voice story"
-              className="min-w-0 flex-1 bg-white border border-[#1d1b18] p-0.5 font-pixel-body text-sm text-[#1d1b18] cursor-pointer disabled:opacity-60 file:mr-2 file:min-h-[24px] file:px-1.5 file:border file:border-[#1d1b18] file:bg-[#eae4d3] file:text-[#1d1b18] file:font-pixel-display file:text-[6px] file:uppercase file:cursor-pointer"
-            />
+          {voiceEnabled && hasStory ? (
+            <>
+              <select
+                aria-label="Playback language"
+                value={targetLanguage}
+                onChange={(event) => {
+                  setTargetLanguage(event.target.value as SarvamLanguageCode);
+                  setTranslatedText(null);
+                }}
+                disabled={recording || busySaving}
+                className="min-h-[32px] flex-1 min-w-[92px] bg-white border-2 border-[#1d1b18] px-1.5 font-pixel-body text-base text-[#1d1b18] disabled:opacity-60"
+              >
+                {SARVAM_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => void handleTranslatePlayClick()}
+                disabled={recording || busySaving}
+                className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                  playingTranslate || loadingTranslate
+                    ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                    : 'pixel-btn-surface text-[#1d1b18]'
+                }`}
+              >
+                <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {loadingTranslate
+                    ? t('story.wait')
+                    : playingTranslate
+                      ? t('story.stopTranslate')
+                      : t('story.translateAndPlay')}
+                </span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {voiceEnabled && canEditVoice ? (
+        <div className="flex items-center gap-1.5 pt-0.5">
+          <button
+            type="button"
+            onClick={handleRecordClick}
+            disabled={busySaving}
+            className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0 ${
+              recording
+                ? 'bg-[#b93524] text-white'
+                : 'pixel-btn-surface text-[#1d1b18]'
+            }`}
+          >
+            <PixelMicIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {busySaving
+                ? t('story.saving')
+                : recording
+                  ? t('story.stop')
+                  : t('story.record')}
+            </span>
+          </button>
+
+          <input
+            type="file"
+            accept="audio/*"
+            disabled={recording || busySaving}
+            onClick={(event) => {
+              event.currentTarget.value = '';
+            }}
+            onChange={(event) => void handleAudioFileSelected(event)}
+            aria-label="Upload audio clip for voice story"
+            className="min-w-0 flex-1 bg-white border border-[#1d1b18] p-0.5 font-pixel-body text-sm text-[#1d1b18] cursor-pointer disabled:opacity-60 file:mr-2 file:min-h-[24px] file:px-1.5 file:border file:border-[#1d1b18] file:bg-[#eae4d3] file:text-[#1d1b18] file:font-pixel-display file:text-[6px] file:uppercase file:cursor-pointer"
+          />
+
+          {canDelete ? (
             <button
               type="button"
               onClick={handleDelete}
               className="min-h-[28px] px-2 flex items-center gap-1 bg-[#b93524] border border-[#1d1b18] text-white font-pixel-display text-[7px] uppercase cursor-pointer shrink-0"
             >
               <PixelTrashIcon className="w-3 h-3 shrink-0" />
-              <span>DELETE</span>
+              <span>{t('story.delete')}</span>
             </button>
-          </div>
-        </>
+          ) : null}
+        </div>
       ) : (
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="font-pixel-display text-[7px] text-[#575045] uppercase">
-            Sign up to use voice
-          </span>
-          <button
-            type="button"
-            onClick={handleDelete}
-            className="min-h-[28px] px-2 flex items-center gap-1 bg-[#b93524] border border-[#1d1b18] text-white font-pixel-display text-[7px] uppercase cursor-pointer shrink-0"
-          >
-            <PixelTrashIcon className="w-3 h-3 shrink-0" />
-            <span>DELETE</span>
-          </button>
+          {!voiceEnabled ? (
+            <span className="font-pixel-display text-[7px] text-[#575045] uppercase">
+              {t('story.signUpVoice')}
+            </span>
+          ) : (
+            <span />
+          )}
+          {canDelete ? (
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="min-h-[28px] px-2 flex items-center gap-1 bg-[#b93524] border border-[#1d1b18] text-white font-pixel-display text-[7px] uppercase cursor-pointer shrink-0"
+            >
+              <PixelTrashIcon className="w-3 h-3 shrink-0" />
+              <span>{t('story.delete')}</span>
+            </button>
+          ) : null}
         </div>
       )}
     </div>

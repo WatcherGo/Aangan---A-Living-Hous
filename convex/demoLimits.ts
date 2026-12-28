@@ -6,6 +6,7 @@ export const DEMO_MAX_HOUSES_PER_DAY = 50;
 export const DEMO_MAX_SARVAM_CALLS_PER_HOUSE = 25;
 export const DEMO_MAX_SARVAM_CALLS_PER_DAY = 300;
 export const DEMO_MAX_MESSAGE_CHARS = 240;
+export const DEMO_MAX_MEMORIES_PER_HOUSE = 8;
 
 export function getUtcDayKey(now = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);

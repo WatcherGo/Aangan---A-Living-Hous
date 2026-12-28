@@ -759,7 +759,7 @@ export function createSarvamRouter() {
           function: {
             name: 'open_screen',
             description:
-              'Navigate to a screen or room in the app when the user asks to open/go to Home (Living Room), Chat, Build (Item Capture), Family list, Phonebook, or a member room.',
+              'Navigate to a screen or room in the app when the user asks to open/go to Home (Living Room), Chat, Memory (photos and shelf cutouts), Family list, Phonebook, or a member room.',
             parameters: {
               type: 'object',
               properties: {
@@ -1070,7 +1070,7 @@ export function createSarvamRouter() {
         if (!validScreens.has(rawScreen)) {
           res.json({
             action: 'unknown',
-            reply: 'Tell me which screen to open: Home, Chat, Build, Family, Phone, or a member room.',
+            reply: 'Tell me which screen to open: Home, Chat, Memory, Family, Phone, or a member room.',
           });
           return;
         }

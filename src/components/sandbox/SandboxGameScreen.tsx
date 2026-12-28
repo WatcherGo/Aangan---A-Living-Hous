@@ -100,12 +100,14 @@ interface SandboxGameScreenProps {
   onOpenMemberChat?: () => void;
   onBackFromPersonalRoom?: () => void;
   placedItems?: PlacedRoomItem[];
+  initialSelectedItemId?: string | null;
   pendingItemName?: string | null;
   pendingItemSpot?: ItemSpot | null;
-  onPlaceOnFloor?: (x: number, y: number, z: number) => void;
+  placementError?: string | null;
+  onPlaceOnFloor?: (x: number, y: number, z: number, slotId?: string) => void;
   onCancelPlacement?: () => void;
   onDeletePlacedItem?: (id: string) => void;
-  onSaveItemStory?: (id: string, story: ItemVoiceStory) => void;
+  onSaveItemStory?: (id: string, story: ItemVoiceStory, audioBlob?: Blob) => Promise<void> | void;
   memberAvatarTraits?: HumanAppearanceTraits | null;
   onSaveMemberAvatar?: (traits: HumanAppearanceTraits) => Promise<void> | void;
   onDeleteMemberAvatar?: () => Promise<void> | void;
@@ -147,8 +149,10 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onOpenMemberChat,
   onBackFromPersonalRoom,
   placedItems = [],
+  initialSelectedItemId = null,
   pendingItemName = null,
   pendingItemSpot = null,
+  placementError = null,
   onPlaceOnFloor,
   onCancelPlacement,
   onDeletePlacedItem,
@@ -177,7 +181,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
 }) => {
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedItemId);
   const [avatarPanelOpen, setAvatarPanelOpen] = useState(false);
   const [avatarDraftPreview, setAvatarDraftPreview] = useState<HumanAppearanceTraits | null>(null);
   const [selectedPetId, setSelectedPetId] = useState<string | null>(null);
@@ -243,6 +247,12 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
       setSelectedPetId(null);
     }
   }, [livingRoomPets, selectedPetId]);
+
+  useEffect(() => {
+    if (initialSelectedItemId) {
+      setSelectedItemId(initialSelectedItemId);
+    }
+  }, [initialSelectedItemId]);
 
   useEffect(() => {
     if (selectedItemId && !placedItems.some((item) => item.id === selectedItemId)) {
@@ -671,6 +681,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           </div>
         ) : null}
 
+        {placementError ? (
+          <div
+            role="alert"
+            className="absolute bottom-16 inset-x-3 z-20 bg-[#b93524] text-white border-2 border-[#1d1b18] px-2.5 py-2 font-pixel-body text-lg leading-tight"
+          >
+            {placementError}
+          </div>
+        ) : null}
+
         {/* Minimal Placement Mode Prompt */}
         {pendingItemName ? (
           <div className="absolute bottom-3 inset-x-3 z-20 flex items-center justify-between gap-2 bg-[#f4b41b] border-2 border-[#1d1b18] px-2.5 py-2">
@@ -715,6 +734,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           <ItemStoryPanel
             item={selectedItem}
             voiceEnabled={voiceEnabled}
+            maxChars={isDemo ? 240 : 1000}
             onClose={() => setSelectedItemId(null)}
             onSaveStory={onSaveItemStory}
             onDeleteItem={(id) => {
@@ -836,13 +856,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                     >
                       {item.name}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeletePlacedItem(item.id)}
-                      className="bg-[#b93524] text-white px-1.5 py-0.5 font-pixel-display text-[7px] cursor-pointer shrink-0"
-                    >
-                      DEL
-                    </button>
+                    {item.canDelete !== false ? (
+                      <button
+                        type="button"
+                        onClick={() => onDeletePlacedItem(item.id)}
+                        className="bg-[#b93524] text-white px-1.5 py-0.5 font-pixel-display text-[7px] cursor-pointer shrink-0"
+                      >
+                        DEL
+                      </button>
+                    ) : null}
                   </div>
                 ))}
               </div>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { PixelCameraIcon } from '../pixel/PixelIcons';
 
 interface ItemPhotoDropzoneProps {
@@ -14,6 +15,7 @@ export const ItemPhotoDropzone: React.FC<ItemPhotoDropzoneProps> = ({
   onFileSelected,
   onEmptySelection,
 }) => {
+  const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
 
   const handleInputClick = (event: React.MouseEvent<HTMLInputElement>) => {
@@ -62,36 +64,40 @@ export const ItemPhotoDropzone: React.FC<ItemPhotoDropzoneProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex-1 min-h-[240px] border-2 border-dashed p-5 flex flex-col items-center justify-center gap-4 text-center transition-colors ${
+      className={`border-2 p-3 flex flex-col gap-2.5 shrink-0 transition-colors ${
         dragActive
           ? 'bg-[#eae4d3] border-[#b93524]'
-          : 'bg-[#d4deb3] border-[#1e2819]'
+          : 'bg-[#f6f2e8] border-[#1d1b18]'
       } ${disabled ? 'opacity-70' : ''}`}
     >
-      <div className="flex flex-col items-center gap-2">
-        <PixelCameraIcon className="w-9 h-9 text-[#1e2819]" />
-        <span className="font-pixel-display text-[10px] text-[#1e2819]">
-          {busy ? 'LOADING PHOTO...' : dragActive ? 'DROP PHOTO HERE' : 'ADD ITEM PHOTO'}
-        </span>
-        <span className="font-pixel-body text-xl leading-tight text-[#3f4a37]">
-          Pick a photo, drag and drop it here, or paste from clipboard.
-        </span>
+      <div className="flex items-center gap-2.5">
+        <div className="w-9 h-9 bg-[#d4deb3] border-2 border-[#1d1b18] flex items-center justify-center shrink-0">
+          <PixelCameraIcon className="w-5 h-5 text-[#1d1b18]" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="font-pixel-display text-[9px] text-[#1d1b18]">
+            {busy
+              ? t('memory.uploadLoading')
+              : dragActive
+                ? t('memory.uploadDrop')
+                : t('memory.uploadTitle')}
+          </div>
+          <p className="font-pixel-body text-lg leading-tight text-[#575045] mt-0.5">
+            {t('memory.uploadSubtitle')}
+          </p>
+        </div>
       </div>
 
-      {/* Directly visible native file input: no label, sr-only, or opacity-0 overlay */}
+      {/* Directly visible native file input: compact upload card */}
       <input
         type="file"
         accept="image/*"
         disabled={disabled}
         onClick={handleInputClick}
         onChange={handleInputChange}
-        aria-label="Choose item photo"
-        className="w-full max-w-[300px] bg-[#f6f2e8] border-2 border-[#1d1b18] p-1.5 font-pixel-body text-lg text-[#1d1b18] cursor-pointer disabled:cursor-not-allowed file:mr-3 file:min-h-[38px] file:px-3 file:py-1 file:border-2 file:border-[#1d1b18] file:bg-[#b93524] file:text-white file:font-pixel-display file:text-[9px] file:cursor-pointer hover:file:bg-[#9f2a1b] disabled:file:bg-[#d5cdba] disabled:file:text-[#6b6356]"
+        aria-label={t('memory.uploadAria')}
+        className="w-full bg-white border-2 border-[#1d1b18] p-1 font-pixel-body text-base text-[#1d1b18] cursor-pointer disabled:cursor-not-allowed file:mr-2.5 file:min-h-[34px] file:px-3 file:py-1 file:border-2 file:border-[#1d1b18] file:bg-[#b93524] file:text-white file:font-pixel-display file:text-[8px] file:cursor-pointer hover:file:bg-[#9f2a1b] disabled:file:bg-[#d5cdba] disabled:file:text-[#6b6356]"
       />
-
-      <span className="font-pixel-body text-base leading-none text-[#4c5544]">
-        JPEG, PNG, or WebP recommended
-      </span>
     </div>
   );
 };

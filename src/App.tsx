@@ -88,7 +88,12 @@ import {
   getGiftOption,
   GiftType,
 } from './types/chat';
-import { ItemVoiceStory, PendingItemPlacement, PlacedRoomItem } from './types/itemCapture';
+import {
+  FrameSlotId,
+  ItemVoiceStory,
+  PendingItemPlacement,
+  PlacedRoomItem,
+} from './types/itemCapture';
 import { BottomNavTab } from './types/navigation';
 import { HousePet, SavedPet } from './types/pet';
 
@@ -118,6 +123,24 @@ interface PetSyncAdapter {
   deletePet: (petId: string) => Promise<void>;
 }
 
+interface MemorySyncAdapter {
+  memories: PlacedRoomItem[];
+  saveMemory: (input: {
+    kind: 'frame' | 'shelf';
+    roomId: string;
+    slotId: string;
+    title: string;
+    dataUrl: string;
+  }) => Promise<string>;
+  setVoiceNote: (input: {
+    memoryId: string;
+    audioBlob: Blob;
+    transcript: string;
+    languageCode: string;
+  }) => Promise<void>;
+  deleteMemory: (memoryId: string) => Promise<void>;
+}
+
 interface HouseWorkspaceProps {
   mode: 'demo' | 'account';
   hasConvex: boolean;
@@ -128,6 +151,7 @@ interface HouseWorkspaceProps {
   syncedMemberAdapter?: MemberSyncAdapter;
   syncedChatAdapter?: ChatSyncAdapter;
   syncedPetAdapter?: PetSyncAdapter;
+  syncedMemoryAdapter?: MemorySyncAdapter;
   reminders?: ScheduledReminderItem[];
   onSendGift?: (input: { memberId: string; giftType: GiftType; note?: string }) => Promise<void>;
   onScheduleReminder?: (input: {
@@ -153,6 +177,7 @@ function HouseWorkspace({
   syncedMemberAdapter,
   syncedChatAdapter,
   syncedPetAdapter,
+  syncedMemoryAdapter,
   reminders,
   onSendGift,
   onScheduleReminder,
@@ -183,6 +208,8 @@ function HouseWorkspace({
   const [placedItems, setPlacedItems] = useState<PlacedRoomItem[]>([]);
   const [localHumanAvatars, setLocalHumanAvatars] = useState<Record<string, HumanAppearanceTraits>>({});
   const [pendingPlacement, setPendingPlacement] = useState<PendingItemPlacement | null>(null);
+  const [placementError, setPlacementError] = useState<string | null>(null);
+  const [selectedRoomItemId, setSelectedRoomItemId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [askAanganOpen, setAskAanganOpen] = useState(false);
   const [talkPhoneModalOpen, setTalkPhoneModalOpen] = useState(false);
@@ -203,6 +230,15 @@ function HouseWorkspace({
   const familyMembers = syncedMemberAdapter ? syncedMemberAdapter.members : localFamilyMembers;
   const humanAvatars = syncedMemberAdapter ? syncedMemberAdapter.avatars : localHumanAvatars;
   const housePets = syncedPetAdapter ? syncedPetAdapter.pets : localHousePets;
+  const combinedRoomItems = useMemo<PlacedRoomItem[]>(() => {
+    if (!syncedMemoryAdapter) {
+      return placedItems;
+    }
+    const legacyFloorItems = placedItems.filter(
+      (item) => item.spot !== 'wall' && item.spot !== 'shelf',
+    );
+    return [...syncedMemoryAdapter.memories, ...legacyFloorItems];
+  }, [syncedMemoryAdapter, placedItems]);
   const isHouseOwner = syncedMemberAdapter ? syncedMemberAdapter.myRole === 'owner' : true;
   const isDemoHouse = mode === 'demo' || Boolean(houseInfo?.isDemo);
   const voiceEnabled = mode === 'account';
@@ -396,6 +432,8 @@ function HouseWorkspace({
     setActiveNavTab(tab);
     setSelectedMember(null);
     setChatMemberId(null);
+    setSelectedRoomItemId(null);
+    setPlacementError(null);
     if (tab === 'home') {
       setActiveRoomId(LIVING_ROOM_ID);
     }
@@ -409,9 +447,11 @@ function HouseWorkspace({
     })),
   ];
 
-  const navigateToRoom = (roomId: string) => {
+  const navigateToRoom = (roomId: string, itemId?: string) => {
     setChatMemberId(null);
+    setPlacementError(null);
     setActiveRoomId(roomId);
+    setSelectedRoomItemId(itemId ?? null);
     if (roomId === LIVING_ROOM_ID) {
       setActiveNavTab('home');
       setSelectedMember(null);
@@ -427,52 +467,98 @@ function HouseWorkspace({
       ? crypto.randomUUID()
       : `item_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
 
-  const pickWallSlotX = (roomId: string): number => {
-    const existingCount = placedItems.filter(
-      (item) => item.roomId === roomId && item.spot === 'wall',
-    ).length;
-    const slots = [-1.55, 2.05, -0.45, -2.35, 1.8];
-    return slots[existingCount % slots.length];
+  const handleSaveFrameMemory = async (input: {
+    roomId: string;
+    slotId: FrameSlotId;
+    title: string;
+    photoDataUrl: string;
+  }) => {
+    if (syncedMemoryAdapter) {
+      const savedId = await syncedMemoryAdapter.saveMemory({
+        kind: 'frame',
+        roomId: input.roomId,
+        slotId: input.slotId,
+        title: input.title,
+        dataUrl: input.photoDataUrl,
+      });
+      navigateToRoom(input.roomId, savedId);
+      return;
+    }
+
+    const coords =
+      input.slotId === 'frame_left'
+        ? { x: -2.36, y: 2.52, z: -3.1 }
+        : { x: -1.62, y: 2.52, z: -3.1 };
+    const existing = placedItems.find(
+      (item) =>
+        item.roomId === input.roomId &&
+        item.spot === 'wall' &&
+        item.slotId === input.slotId,
+    );
+    const newItem: PlacedRoomItem = {
+      id: makeItemId(),
+      roomId: input.roomId,
+      name: input.title,
+      spot: 'wall',
+      slotId: input.slotId,
+      pngDataUrl: input.photoDataUrl,
+      x: coords.x,
+      y: coords.y,
+      z: coords.z,
+      createdAtIso: new Date().toISOString(),
+    };
+    setPlacedItems((prev) => [
+      newItem,
+      ...prev.filter((item) => item.id !== existing?.id),
+    ]);
+    if (existing) {
+      void deletePlacedItem(existing.id).catch(() => {});
+    }
+    void savePlacedItem(newItem).catch((err) => {
+      console.warn('[room-items] save failed:', err instanceof Error ? err.message : err);
+    });
+    setPendingPlacement(null);
+    navigateToRoom(input.roomId, newItem.id);
   };
 
   const handlePlaceItemFromBuild = (placement: PendingItemPlacement) => {
-    if (placement.spot === 'wall') {
-      const newItem: PlacedRoomItem = {
-        id: makeItemId(),
-        roomId: placement.roomId,
-        name: placement.name,
-        spot: 'wall',
-        pngDataUrl: placement.pngDataUrl,
-        x: pickWallSlotX(placement.roomId),
-        y: 1.92,
-        z: -3.14,
-        createdAtIso: new Date().toISOString(),
-      };
-      setPlacedItems((prev) => [newItem, ...prev]);
-      void savePlacedItem(newItem).catch((err) => {
-        console.warn('[room-items] save failed:', err instanceof Error ? err.message : err);
-      });
-      setPendingPlacement(null);
-      navigateToRoom(placement.roomId);
+    if (placement.spot !== 'shelf' || placement.roomId === LIVING_ROOM_ID) {
       return;
     }
-
-    if (placement.spot === 'shelf' && placement.roomId === LIVING_ROOM_ID) {
-      return;
-    }
-
-    // Shelf items snap to open display shelf slots; floor & table items use tap-floor placement
+    setPlacementError(null);
     setPendingPlacement(placement);
     navigateToRoom(placement.roomId);
   };
 
-  const handlePlaceOnFloor = (x: number, y: number, z: number) => {
+  const handlePlaceOnFloor = (x: number, y: number, z: number, slotId?: string) => {
     if (!pendingPlacement) return;
+    if (pendingPlacement.spot === 'shelf' && syncedMemoryAdapter) {
+      if (!slotId) return;
+      const targetPlacement = pendingPlacement;
+      setPlacementError(null);
+      setPendingPlacement(null);
+      void syncedMemoryAdapter
+        .saveMemory({
+          kind: 'shelf',
+          roomId: targetPlacement.roomId,
+          slotId,
+          title: targetPlacement.name,
+          dataUrl: targetPlacement.pngDataUrl,
+        })
+        .catch((err) => {
+          setPlacementError(
+            err instanceof Error ? err.message : 'Could not save shelf memory.',
+          );
+        });
+      return;
+    }
+
     const newItem: PlacedRoomItem = {
       id: makeItemId(),
       roomId: pendingPlacement.roomId,
       name: pendingPlacement.name,
       spot: pendingPlacement.spot,
+      ...(slotId ? { slotId } : {}),
       pngDataUrl: pendingPlacement.pngDataUrl,
       ...(pendingPlacement.modelParts && pendingPlacement.modelParts.length > 0
         ? { modelParts: pendingPlacement.modelParts }
@@ -490,19 +576,39 @@ function HouseWorkspace({
   };
 
   const handleDeletePlacedItem = (id: string) => {
+    if (syncedMemoryAdapter?.memories.some((item) => item.id === id)) {
+      void syncedMemoryAdapter.deleteMemory(id).catch((err) => {
+        console.warn('[memories] delete failed:', err instanceof Error ? err.message : err);
+      });
+      return;
+    }
     setPlacedItems((prev) => prev.filter((item) => item.id !== id));
     void deletePlacedItem(id).catch((err) => {
       console.warn('[room-items] delete failed:', err instanceof Error ? err.message : err);
     });
   };
 
-  const handleSaveItemStory = (id: string, story: ItemVoiceStory) => {
+  const handleSaveItemStory = async (
+    id: string,
+    story: ItemVoiceStory,
+    audioBlob?: Blob,
+  ) => {
+    if (syncedMemoryAdapter?.memories.some((item) => item.id === id)) {
+      if (!audioBlob) {
+        throw new Error('Voice clip was not captured.');
+      }
+      await syncedMemoryAdapter.setVoiceNote({
+        memoryId: id,
+        audioBlob,
+        transcript: story.transcript,
+        languageCode: story.languageCode,
+      });
+      return;
+    }
     setPlacedItems((prev) =>
       prev.map((item) => (item.id === id ? { ...item, story } : item)),
     );
-    void updatePlacedItemStory(id, story).catch((err) => {
-      console.warn('[room-items] story save failed:', err instanceof Error ? err.message : err);
-    });
+    await updatePlacedItemStory(id, story);
   };
 
   const handleSaveMemberAvatar = async (memberId: string, traits: HumanAppearanceTraits) => {
@@ -765,6 +871,8 @@ function HouseWorkspace({
 
   const handleSelectRoom = (roomId: string) => {
     setActiveRoomId(roomId);
+    setSelectedRoomItemId(null);
+    setPlacementError(null);
     if (pendingPlacement && pendingPlacement.roomId !== roomId) {
       setPendingPlacement(null);
     }
@@ -941,7 +1049,8 @@ function HouseWorkspace({
                 : undefined
             }
             onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
-            placedItems={placedItems.filter((item) => item.roomId === effectiveRoomId)}
+            placedItems={combinedRoomItems.filter((item) => item.roomId === effectiveRoomId)}
+            initialSelectedItemId={selectedRoomItemId}
             pendingItemName={
               pendingPlacement && pendingPlacement.roomId === effectiveRoomId
                 ? pendingPlacement.name
@@ -952,8 +1061,12 @@ function HouseWorkspace({
                 ? pendingPlacement.spot
                 : null
             }
+            placementError={placementError}
             onPlaceOnFloor={handlePlaceOnFloor}
-            onCancelPlacement={() => setPendingPlacement(null)}
+            onCancelPlacement={() => {
+              setPendingPlacement(null);
+              setPlacementError(null);
+            }}
             onDeletePlacedItem={handleDeletePlacedItem}
             onSaveItemStory={handleSaveItemStory}
             memberAvatarTraits={
@@ -1034,7 +1147,8 @@ function HouseWorkspace({
               ) : activeNavTab === 'build' ? (
                 <ItemCaptureScreen
                   rooms={roomSwitcherItems}
-                  savedItems={placedItems}
+                  savedItems={combinedRoomItems}
+                  onSaveFrameMemory={handleSaveFrameMemory}
                   onPlaceItem={handlePlaceItemFromBuild}
                   onOpenRoom={navigateToRoom}
                   onDeleteItem={handleDeletePlacedItem}
@@ -1169,6 +1283,7 @@ function PixelStatusScreen({ label }: { label: string }) {
 }
 
 const MAX_CHAT_AUDIO_BYTES = 5 * 1024 * 1024;
+const MAX_MEMORY_IMAGE_BYTES = 2 * 1024 * 1024;
 
 function base64ToWavBlob(audioBase64: string): Blob {
   const binary = window.atob(audioBase64);
@@ -1179,6 +1294,66 @@ function base64ToWavBlob(audioBase64: string): Blob {
   const blob = new Blob([bytes], { type: 'audio/wav' });
   if (blob.size <= 0 || blob.size > MAX_CHAT_AUDIO_BYTES) {
     throw new Error('Generated voice clip exceeds the 5 MB upload limit.');
+  }
+  return blob;
+}
+
+function decodeDataUrlBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  if (!dataUrl.startsWith('data:image/') || commaIdx < 0) {
+    throw new Error('Invalid memory photo data.');
+  }
+  const mime = dataUrl.slice(5, commaIdx).split(';')[0]?.trim().toLowerCase() || 'image/png';
+  const binary = window.atob(dataUrl.slice(commaIdx + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+async function encodeMemoryImageBlob(dataUrl: string, kind: 'frame' | 'shelf'): Promise<Blob> {
+  if (kind === 'frame') {
+    const encoded = await new Promise<Blob>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (blob) => {
+            if (blob && blob.size > 0) {
+              resolve(blob);
+            } else {
+              reject(new Error('Could not encode frame photo.'));
+            }
+          },
+          'image/jpeg',
+          0.9,
+        );
+      };
+      img.onerror = () => reject(new Error('Could not decode frame photo.'));
+      img.src = dataUrl;
+    });
+    if (encoded.size > MAX_MEMORY_IMAGE_BYTES) {
+      throw new Error('Memory photo exceeds the 2 MB upload limit.');
+    }
+    return encoded;
+  }
+
+  const blob = decodeDataUrlBlob(dataUrl);
+  if (blob.size <= 0 || blob.size > MAX_MEMORY_IMAGE_BYTES) {
+    throw new Error('Memory cutout exceeds the 2 MB upload limit.');
   }
   return blob;
 }
@@ -1241,6 +1416,13 @@ function AccountWorkspace({
   const lastRemindersRef = useRef<
     Exclude<typeof rawSyncedReminders, undefined | null> | null
   >(null);
+  const rawSyncedMemories = useQuery(
+    api.memories.listMemories,
+    houseState?.claimedMemberId ? {} : 'skip',
+  );
+  const lastMemoriesRef = useRef<
+    Exclude<typeof rawSyncedMemories, undefined | null> | null
+  >(null);
 
   const prevScopeForCollectionsRef = useRef(houseScope);
   if (prevScopeForCollectionsRef.current !== houseScope) {
@@ -1248,6 +1430,7 @@ function AccountWorkspace({
     lastMessagesRef.current = null;
     lastPetsRef.current = null;
     lastRemindersRef.current = null;
+    lastMemoriesRef.current = null;
   }
   if (rawSyncedMessages != null) {
     lastMessagesRef.current = rawSyncedMessages;
@@ -1258,11 +1441,16 @@ function AccountWorkspace({
   if (rawSyncedReminders != null) {
     lastRemindersRef.current = rawSyncedReminders;
   }
+  if (rawSyncedMemories != null) {
+    lastMemoriesRef.current = rawSyncedMemories;
+  }
   const syncedMessages =
     rawSyncedMessages ?? lastMessagesRef.current ?? undefined;
   const syncedPets = rawSyncedPets ?? lastPetsRef.current ?? undefined;
   const syncedReminders =
     rawSyncedReminders ?? lastRemindersRef.current ?? undefined;
+  const syncedMemories =
+    rawSyncedMemories ?? lastMemoriesRef.current ?? undefined;
 
   useEffect(() => {
     return () => {
@@ -1270,6 +1458,7 @@ function AccountWorkspace({
       lastMessagesRef.current = null;
       lastPetsRef.current = null;
       lastRemindersRef.current = null;
+      lastMemoriesRef.current = null;
     };
   }, []);
   const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
@@ -1286,6 +1475,9 @@ function AccountWorkspace({
   const sendGiftMutation = useMutation(api.chat.sendGift);
   const createReminderMutation = useMutation(api.reminders.createReminder);
   const cancelReminderMutation = useMutation(api.reminders.cancelReminder);
+  const saveMemoryMutation = useMutation(api.memories.saveMemory);
+  const setMemoryVoiceNoteMutation = useMutation(api.memories.setMemoryVoiceNote);
+  const deleteMemoryMutation = useMutation(api.memories.deleteMemory);
   const ensureDefaultPet = useMutation(api.pets.ensureDefaultPet);
   const upsertPet = useMutation(api.pets.upsertPet);
   const deletePet = useMutation(api.pets.deletePet);
@@ -1458,6 +1650,108 @@ function AccountWorkspace({
     [pets, upsertPet, deletePet],
   );
 
+  const mappedMemories: PlacedRoomItem[] = useMemo(
+    () =>
+      (syncedMemories ?? [])
+        .filter((m) => Boolean(m.imageUrl))
+        .map((m) => ({
+          id: m.id,
+          roomId: m.roomId,
+          name: m.title,
+          spot: m.kind === 'frame' ? 'wall' : 'shelf',
+          slotId: m.slotId,
+          pngDataUrl: m.imageUrl!,
+          isMemory: true,
+          creatorName: m.creatorName,
+          voiceAudioUrl: m.voiceAudioUrl,
+          canDelete: m.canDelete,
+          canEditVoice: m.canEditVoice,
+          ...(m.voiceTranscript
+            ? {
+                story: {
+                  transcript: m.voiceTranscript,
+                  languageCode: m.voiceLanguageCode || 'unknown',
+                  recordedAtIso: m.voiceRecordedAtIso || m.createdAtIso,
+                  recordedByName: m.voiceRecordedByName,
+                },
+              }
+            : {}),
+          x: m.x,
+          y: m.y,
+          z: m.z,
+          createdAtIso: m.createdAtIso,
+        })),
+    [syncedMemories],
+  );
+
+  const syncedMemoryAdapter: MemorySyncAdapter = useMemo(
+    () => ({
+      memories: mappedMemories,
+      saveMemory: async (input) => {
+        const blob = await encodeMemoryImageBlob(input.dataUrl, input.kind);
+        const uploadUrl = await generateUploadUrl({});
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': blob.type || 'image/png' },
+          body: blob,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Could not upload memory photo to storage.');
+        }
+        const uploadJson = (await uploadRes.json()) as {
+          storageId?: Id<'_storage'>;
+        };
+        if (!uploadJson.storageId) {
+          throw new Error('Memory photo upload did not return a storage ID.');
+        }
+        const memoryId = await saveMemoryMutation({
+          kind: input.kind,
+          roomId: input.roomId,
+          slotId: input.slotId,
+          title: input.title,
+          imageStorageId: uploadJson.storageId,
+        });
+        return memoryId;
+      },
+      setVoiceNote: async (input) => {
+        if (input.audioBlob.size <= 0 || input.audioBlob.size > MAX_CHAT_AUDIO_BYTES) {
+          throw new Error('Voice clip must be 5 MB or smaller.');
+        }
+        const uploadUrl = await generateUploadUrl({});
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': input.audioBlob.type || 'audio/webm' },
+          body: input.audioBlob,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Could not upload voice clip to storage.');
+        }
+        const uploadJson = (await uploadRes.json()) as {
+          storageId?: Id<'_storage'>;
+        };
+        if (!uploadJson.storageId) {
+          throw new Error('Voice clip upload did not return a storage ID.');
+        }
+        await setMemoryVoiceNoteMutation({
+          memoryId: input.memoryId as Id<'memories'>,
+          audioStorageId: uploadJson.storageId,
+          transcript: input.transcript,
+          languageCode: input.languageCode,
+        });
+      },
+      deleteMemory: async (memoryId) => {
+        await deleteMemoryMutation({ memoryId: memoryId as Id<'memories'> });
+      },
+    }),
+    [
+      mappedMemories,
+      generateUploadUrl,
+      saveMemoryMutation,
+      setMemoryVoiceNoteMutation,
+      deleteMemoryMutation,
+    ],
+  );
+
   if (houseState === undefined) {
     return <PixelStatusScreen label="LOADING HOUSE STATE..." />;
   }
@@ -1519,6 +1813,7 @@ function AccountWorkspace({
       syncedMemberAdapter={syncedAdapter}
       syncedChatAdapter={syncedChatAdapter}
       syncedPetAdapter={syncedPetAdapter}
+      syncedMemoryAdapter={syncedMemoryAdapter}
       reminders={mappedReminders}
       onSendGift={async (input) => {
         await sendGiftMutation(input);

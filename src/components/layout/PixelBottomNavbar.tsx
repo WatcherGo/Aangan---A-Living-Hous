@@ -2,11 +2,11 @@ import React from 'react';
 import { I18nKey, useI18n } from '../../i18n/I18nContext';
 import { BottomNavTab } from '../../types/navigation';
 import {
-  PixelBuildNavIcon,
   PixelChatNavIcon,
   PixelFamilyNavIcon,
   PixelHomeNavIcon,
   PixelMicIcon,
+  PixelPosterIcon,
 } from '../pixel/PixelIcons';
 
 interface PixelBottomNavbarProps {
@@ -31,7 +31,7 @@ const RIGHT_NAV_ITEMS: {
   labelKey: I18nKey;
   Icon: React.FC<{ className?: string }>;
 }[] = [
-  { id: 'build', labelKey: 'nav.build', Icon: PixelBuildNavIcon },
+  { id: 'build', labelKey: 'nav.build', Icon: PixelPosterIcon },
   { id: 'family', labelKey: 'nav.family', Icon: PixelFamilyNavIcon },
 ];
 

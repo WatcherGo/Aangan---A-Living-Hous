@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   CropRect,
   CutoutPreviewImage,
-  ITEM_SPOTS,
-  ItemSpot,
+  FrameSlotId,
   PendingItemPlacement,
   PlacedRoomItem,
 } from '../../types/itemCapture';
 import { cropImageManual } from '../../utils/itemMask';
 import { BgRemovalProgress, removeBackgroundLocal } from '../../utils/localBgRemoval';
-import { PixelTrashIcon } from '../pixel/PixelIcons';
+import { PixelPosterIcon, PixelTrashIcon } from '../pixel/PixelIcons';
 import { ItemCropCanvas } from './ItemCropCanvas';
 import { ItemPhotoDropzone } from './ItemPhotoDropzone';
 import { LoadedItemPhoto, loadItemPhotoFile } from './loadPhotoFile';
@@ -19,25 +19,41 @@ export interface BuildRoomOption {
   label: string;
 }
 
+type MemoryDestinationKind = 'frame' | 'shelf';
+
+const LIVING_ROOM_ID = 'living-room';
+const SHELF_MAX_SLOTS = 9;
+const DEFAULT_CROP: CropRect = { x: 0.12, y: 0.12, width: 0.76, height: 0.76 };
+
 interface ItemCaptureScreenProps {
   rooms: BuildRoomOption[];
   savedItems: PlacedRoomItem[];
+  onSaveFrameMemory?: (input: {
+    roomId: string;
+    slotId: FrameSlotId;
+    title: string;
+    photoDataUrl: string;
+  }) => Promise<void>;
   onPlaceItem: (placement: PendingItemPlacement) => void;
-  onOpenRoom: (roomId: string) => void;
+  onOpenRoom: (roomId: string, selectedItemId?: string) => void;
   onDeleteItem: (id: string) => void;
 }
-
-const DEFAULT_CROP: CropRect = { x: 0.12, y: 0.12, width: 0.76, height: 0.76 };
 
 export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   rooms,
   savedItems,
+  onSaveFrameMemory,
   onPlaceItem,
   onOpenRoom,
   onDeleteItem,
 }) => {
+  const { t } = useI18n();
   const [photo, setPhoto] = useState<LoadedItemPhoto | null>(null);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
+  const [memoryKind, setMemoryKind] = useState<MemoryDestinationKind | null>(null);
+  const [selectedFrameSlot, setSelectedFrameSlot] = useState<FrameSlotId>('frame_left');
+  const [savingFrame, setSavingFrame] = useState(false);
+
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState<BgRemovalProgress>({
     label: 'LOADING CUTOUT MODEL...',
@@ -46,10 +62,8 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   const [applyingCrop, setApplyingCrop] = useState(false);
 
   const [itemName, setItemName] = useState('');
-  const [spot, setSpot] = useState<ItemSpot>('floor');
   const [cutout, setCutout] = useState<CutoutPreviewImage | null>(null);
   const [cropOpen, setCropOpen] = useState(false);
-  const [roomPickerOpen, setRoomPickerOpen] = useState(false);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [actionFailed, setActionFailed] = useState(false);
@@ -72,65 +86,62 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   const clearCutoutState = useCallback(() => {
     cancelInFlight();
     setItemName('');
-    setSpot('floor');
+    setMemoryKind(null);
+    setSelectedFrameSlot('frame_left');
+    setSavingFrame(false);
     setCutout(null);
     setCropOpen(false);
-    setRoomPickerOpen(false);
     setErrorMessage(null);
     setActionFailed(false);
     setProcessing(false);
     setProgress({ label: 'LOADING CUTOUT MODEL...', percent: null });
   }, [cancelInFlight]);
 
-  const runLocalCutout = useCallback(
-    async (targetPhoto: LoadedItemPhoto) => {
-      const currentRunId = runIdRef.current + 1;
-      runIdRef.current = currentRunId;
+  const runLocalCutout = useCallback(async (targetPhoto: LoadedItemPhoto) => {
+    const currentRunId = runIdRef.current + 1;
+    runIdRef.current = currentRunId;
 
-      setProcessing(true);
-      setProgress({ label: 'LOADING CUTOUT MODEL...', percent: null });
-      setErrorMessage(null);
-      setCutout(null);
-      setCropOpen(false);
-      setRoomPickerOpen(false);
-      setActionFailed(false);
+    setProcessing(true);
+    setProgress({ label: 'LOADING CUTOUT MODEL...', percent: null });
+    setErrorMessage(null);
+    setCutout(null);
+    setCropOpen(false);
+    setActionFailed(false);
 
-      try {
-        const result = await removeBackgroundLocal(targetPhoto.dataUrl, (next) => {
-          if (mountedRef.current && runIdRef.current === currentRunId) {
-            setProgress(next);
-          }
-        });
-        if (!mountedRef.current || runIdRef.current !== currentRunId) return;
-
-        setCutout({
-          dataUrl: result.dataUrl,
-          width: result.width,
-          height: result.height,
-          source: 'polygon',
-        });
-      } catch (err) {
-        if (!mountedRef.current || runIdRef.current !== currentRunId) return;
-        const reason =
-          err instanceof Error
-            ? err.message
-            : 'In-browser background removal failed. Use manual crop.';
-        console.warn('[local-cutout] failed:', reason);
-        setErrorMessage(reason);
-        setActionFailed(true);
-      } finally {
+    try {
+      const result = await removeBackgroundLocal(targetPhoto.dataUrl, (next) => {
         if (mountedRef.current && runIdRef.current === currentRunId) {
-          setProcessing(false);
+          setProgress(next);
         }
+      });
+      if (!mountedRef.current || runIdRef.current !== currentRunId) return;
+
+      setCutout({
+        dataUrl: result.dataUrl,
+        width: result.width,
+        height: result.height,
+        source: 'polygon',
+      });
+    } catch (err) {
+      if (!mountedRef.current || runIdRef.current !== currentRunId) return;
+      const reason =
+        err instanceof Error
+          ? err.message
+          : 'In-browser background removal failed. Use manual crop.';
+      console.warn('[local-cutout] failed:', reason);
+      setErrorMessage(reason);
+      setActionFailed(true);
+    } finally {
+      if (mountedRef.current && runIdRef.current === currentRunId) {
+        setProcessing(false);
       }
-    },
-    [],
-  );
+    }
+  }, []);
 
   const handleEmptySelection = useCallback(() => {
     console.warn('[item-upload] no file received');
-    setErrorMessage('No photo was received. Try selecting a JPEG, PNG, or WebP file.');
-  }, []);
+    setErrorMessage(t('memory.emptySelectionErr'));
+  }, [t]);
 
   const handleFileSelected = useCallback(
     async (file: File) => {
@@ -141,23 +152,21 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
         if (!mountedRef.current) return;
         setPhoto(loaded);
         setLoadingPhoto(false);
-        void runLocalCutout(loaded);
       } catch (err) {
         if (!mountedRef.current) return;
-        const reason =
-          err instanceof Error ? err.message : 'Unable to load the selected photo.';
+        const reason = err instanceof Error ? err.message : t('memory.loadErr');
         console.warn('[item-upload] failed:', reason);
         setErrorMessage(reason);
         setLoadingPhoto(false);
       }
     },
-    [clearCutoutState, runLocalCutout],
+    [clearCutoutState, t],
   );
 
-  // Allow Ctrl+V / clipboard paste while BUILD is open
+  // Allow Ctrl+V / clipboard paste while MEMORY is open
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (loadingPhoto || processing) return;
+      if (loadingPhoto || processing || savingFrame) return;
       const items = event.clipboardData?.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
@@ -174,7 +183,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [handleFileSelected, loadingPhoto, processing]);
+  }, [handleFileSelected, loadingPhoto, processing, savingFrame]);
 
   const handleRetakeClick = (event: React.MouseEvent<HTMLInputElement>) => {
     event.currentTarget.value = '';
@@ -192,6 +201,24 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   const handleRemovePhoto = () => {
     setPhoto(null);
     clearCutoutState();
+  };
+
+  const handleSelectFrameKind = () => {
+    cancelInFlight();
+    setProcessing(false);
+    setCropOpen(false);
+    setActionFailed(false);
+    setErrorMessage(null);
+    setMemoryKind('frame');
+  };
+
+  const handleSelectShelfKind = () => {
+    if (!photo) return;
+    setErrorMessage(null);
+    setMemoryKind('shelf');
+    if (!cutout && !processing) {
+      void runLocalCutout(photo);
+    }
   };
 
   const handleApplyManualCrop = async (crop: CropRect) => {
@@ -230,20 +257,94 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
     void runLocalCutout(photo);
   };
 
-  const handlePickRoom = (roomId: string) => {
+  const handleSaveFrame = async () => {
+    if (!photo || savingFrame) return;
+    const title = itemName.trim() || 'Photo frame';
+    setErrorMessage(null);
+    if (!onSaveFrameMemory) {
+      onPlaceItem({
+        roomId: LIVING_ROOM_ID,
+        name: title,
+        spot: 'wall',
+        slotId: selectedFrameSlot,
+        pngDataUrl: photo.dataUrl,
+        isMemory: true,
+      });
+      setPhoto(null);
+      clearCutoutState();
+      return;
+    }
+
+    setSavingFrame(true);
+    try {
+      await onSaveFrameMemory({
+        roomId: LIVING_ROOM_ID,
+        slotId: selectedFrameSlot,
+        title,
+        photoDataUrl: photo.dataUrl,
+      });
+      if (!mountedRef.current) return;
+      setPhoto(null);
+      clearCutoutState();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not save photo to frame.',
+      );
+    } finally {
+      if (mountedRef.current) {
+        setSavingFrame(false);
+      }
+    }
+  };
+
+  const handlePickShelfRoom = (roomId: string, roomLabel: string, usedCount: number) => {
     if (!cutout) return;
-    setRoomPickerOpen(false);
+    if (usedCount >= SHELF_MAX_SLOTS) {
+      setErrorMessage(t('memory.shelfFullError', { name: roomLabel }));
+      return;
+    }
+    setErrorMessage(null);
     onPlaceItem({
       roomId,
-      name: itemName.trim() || 'Room item',
-      spot,
+      name: itemName.trim() || 'Shelf memory',
+      spot: 'shelf',
       pngDataUrl: cutout.dataUrl,
+      isMemory: true,
     });
   };
 
   const roomLabelMap = new Map(rooms.map((r) => [r.id, r.label]));
-  const busy = loadingPhoto || processing;
-  const activeStep = cutout ? 3 : photo ? 2 : 1;
+  const personalRooms = rooms.filter((r) => r.id !== LIVING_ROOM_ID);
+  const busy = loadingPhoto || processing || savingFrame;
+
+  const activeStep =
+    memoryKind === 'frame' || (memoryKind === 'shelf' && cutout) ? 3 : photo ? 2 : 1;
+
+  const frameOccupants: Record<FrameSlotId, PlacedRoomItem | undefined> = {
+    frame_left: savedItems.find(
+      (item) =>
+        item.roomId === LIVING_ROOM_ID &&
+        item.spot === 'wall' &&
+        item.slotId === 'frame_left',
+    ),
+    frame_right: savedItems.find(
+      (item) =>
+        item.roomId === LIVING_ROOM_ID &&
+        item.spot === 'wall' &&
+        item.slotId === 'frame_right',
+    ),
+  };
+
+  const selectedFrameOccupant = frameOccupants[selectedFrameSlot];
+  const selectedFrameLocked =
+    Boolean(selectedFrameOccupant) && selectedFrameOccupant?.canDelete === false;
+
+  const kindBadgeLabel = (item: PlacedRoomItem): string => {
+    if (item.spot === 'wall') return t('memory.kindFrame');
+    if (item.spot === 'shelf') return t('memory.kindShelf');
+    return item.spot;
+  };
 
   return (
     <div className="flex-1 min-h-0 flex flex-col p-3 gap-3 overflow-y-auto">
@@ -251,24 +352,24 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
       <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-3 flex flex-col gap-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-pixel-display text-[11px] text-[#1d1b18]">
-            ITEM CAPTURE
+            {t('memory.title')}
           </h2>
           <span className="font-pixel-display text-[9px] text-[#575045]">
-            STEP {activeStep}/3
+            {activeStep}/3
           </span>
         </div>
         <div className="grid grid-cols-3 gap-[2px] bg-[#1d1b18] p-[2px]">
           {[
-            { step: 1, label: '1. PHOTO' },
-            { step: 2, label: '2. CUTOUT' },
-            { step: 3, label: '3. PLACE' },
+            { step: 1, label: t('memory.stepUpload') },
+            { step: 2, label: t('memory.stepChoose') },
+            { step: 3, label: t('memory.stepPlace') },
           ].map(({ step, label }) => {
             const active = activeStep === step;
             const done = activeStep > step;
             return (
               <div
                 key={step}
-                className={`py-1.5 text-center font-pixel-display text-[8px] ${
+                className={`py-1.5 text-center font-pixel-display text-[8px] truncate px-1 ${
                   active
                     ? 'bg-[#1d1b18] text-[#f6f2e8]'
                     : done
@@ -305,11 +406,11 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
           initialCrop={DEFAULT_CROP}
           applying={applyingCrop}
           onApplyCrop={handleApplyManualCrop}
-          onCancel={cutout ? () => setCropOpen(false) : undefined}
+          onCancel={() => setCropOpen(false)}
         />
       ) : (
         <div className="flex flex-col gap-3 shrink-0">
-          {/* Source / Status Card */}
+          {/* Compact selected photo card + Frame vs Shelf chooser */}
           <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-pixel-display text-[9px] text-[#1d1b18] truncate">
@@ -320,81 +421,87 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
               </span>
             </div>
 
-            {!cutout ? (
-              <div className="bg-[#d4deb3] border-2 border-[#1d1b18] w-full max-h-[260px] overflow-hidden flex items-center justify-center p-2">
+            {memoryKind === null ? (
+              <div className="bg-[#d4deb3] border-2 border-[#1d1b18] w-full max-h-[190px] overflow-hidden flex items-center justify-center p-2">
                 <img
                   src={photo.dataUrl}
-                  alt="Selected item"
-                  className="max-h-[240px] w-auto max-w-full object-contain"
+                  alt={photo.originalName}
+                  className="max-h-[170px] w-auto max-w-full object-contain"
                 />
               </div>
             ) : null}
 
-            {processing ? (
-              <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-pixel-display text-[8px] text-[#1d1b18] truncate">
-                    {progress.label}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleSkipToCrop}
-                    className="pixel-btn-surface min-h-[30px] px-2.5 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
-                  >
-                    CROP
-                  </button>
-                </div>
-                <div className="w-full h-3 bg-white border-2 border-[#1d1b18] overflow-hidden">
-                  <div
-                    className="h-full bg-[#3f7a4c]"
-                    style={{
-                      width: `${progress.percent !== null ? progress.percent : 15}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            ) : actionFailed ? (
+            <div className="flex flex-col gap-1.5">
+              <span className="font-pixel-display text-[8px] text-[#575045]">
+                {t('memory.chooseType')}
+              </span>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={handleRetry}
-                  className="pixel-btn-primary min-h-[44px] font-pixel-display text-[10px] cursor-pointer"
+                  onClick={handleSelectFrameKind}
+                  disabled={savingFrame}
+                  aria-pressed={memoryKind === 'frame'}
+                  className={`min-h-[54px] p-2 border-2 border-[#1d1b18] flex flex-col items-start justify-center gap-0.5 text-left cursor-pointer ${
+                    memoryKind === 'frame'
+                      ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                      : 'pixel-btn-surface text-[#1d1b18]'
+                  }`}
                 >
-                  RETRY
+                  <div className="flex items-center gap-1.5">
+                    <PixelPosterIcon className="w-4 h-4 shrink-0" />
+                    <span className="font-pixel-display text-[8px] leading-tight">
+                      {t('memory.typeFrame')}
+                    </span>
+                  </div>
+                  <span
+                    className={`font-pixel-body text-sm leading-tight ${
+                      memoryKind === 'frame' ? 'text-[#d5cdba]' : 'text-[#575045]'
+                    }`}
+                  >
+                    {t('memory.typeFrameSub')}
+                  </span>
                 </button>
+
                 <button
                   type="button"
-                  onClick={() => setCropOpen(true)}
-                  className="pixel-btn-surface min-h-[44px] font-pixel-display text-[10px] text-[#1d1b18] cursor-pointer"
+                  onClick={handleSelectShelfKind}
+                  disabled={savingFrame}
+                  aria-pressed={memoryKind === 'shelf'}
+                  className={`min-h-[54px] p-2 border-2 border-[#1d1b18] flex flex-col items-start justify-center gap-0.5 text-left cursor-pointer ${
+                    memoryKind === 'shelf'
+                      ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                      : 'pixel-btn-surface text-[#1d1b18]'
+                  }`}
                 >
-                  CROP
+                  <span className="font-pixel-display text-[8px] leading-tight">
+                    {t('memory.typeShelf')}
+                  </span>
+                  <span
+                    className={`font-pixel-body text-sm leading-tight ${
+                      memoryKind === 'shelf' ? 'text-[#d5cdba]' : 'text-[#575045]'
+                    }`}
+                  >
+                    {t('memory.typeShelfSub')}
+                  </span>
                 </button>
               </div>
-            ) : null}
-
-            <input
-              type="file"
-              accept="image/*"
-              disabled={busy}
-              onClick={handleRetakeClick}
-              onChange={handleRetakeChange}
-              aria-label="Replace item photo"
-              className="w-full bg-white border-2 border-[#1d1b18] p-1 font-pixel-body text-base text-[#1d1b18] cursor-pointer disabled:cursor-not-allowed file:mr-2.5 file:min-h-[34px] file:px-2.5 file:border-2 file:border-[#1d1b18] file:bg-[#eae4d3] file:text-[#1d1b18] file:font-pixel-display file:text-[8px] file:cursor-pointer hover:file:bg-[#d4deb3]"
-            />
+            </div>
 
             <div className="grid grid-cols-[1fr_auto] gap-2">
-              <button
-                type="button"
-                onClick={handleSkipToCrop}
-                disabled={applyingCrop}
-                className="pixel-btn-surface min-h-[38px] font-pixel-display text-[9px] text-[#1d1b18] px-3 cursor-pointer whitespace-nowrap"
-              >
-                MANUAL CROP
-              </button>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={busy}
+                onClick={handleRetakeClick}
+                onChange={handleRetakeChange}
+                aria-label={t('memory.replaceAria')}
+                className="min-w-0 w-full bg-white border-2 border-[#1d1b18] p-1 font-pixel-body text-base text-[#1d1b18] cursor-pointer disabled:cursor-not-allowed file:mr-2 file:min-h-[32px] file:px-2 file:border-2 file:border-[#1d1b18] file:bg-[#eae4d3] file:text-[#1d1b18] file:font-pixel-display file:text-[8px] file:cursor-pointer hover:file:bg-[#d4deb3]"
+              />
               <button
                 type="button"
                 onClick={handleRemovePhoto}
-                aria-label="Remove item photo"
+                disabled={savingFrame}
+                aria-label={t('memory.removeAria')}
                 className="pixel-btn-surface min-h-[38px] min-w-[42px] flex items-center justify-center cursor-pointer"
               >
                 <PixelTrashIcon className="w-4 h-4 text-[#1d1b18]" />
@@ -402,134 +509,270 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
             </div>
           </div>
 
-          {/* Ready PNG Cutout Preview + Name + Spot + PLACE */}
-          {cutout ? (
+          {/* Wall Frame Branch (real photo, no background removal) */}
+          {memoryKind === 'frame' ? (
             <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-3 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-pixel-display text-[9px] text-[#1d1b18]">
-                  CUTOUT PREVIEW ({cutout.source === 'manual-crop' ? 'CROP' : 'AUTO'})
+                  {t('memory.framePreview')}
                 </span>
                 <span className="font-pixel-body text-base leading-none text-[#575045]">
-                  {cutout.width}x{cutout.height}
+                  {photo.width}x{photo.height}
                 </span>
               </div>
-              <div className="border-2 border-[#1d1b18] min-h-[180px] max-h-[260px] p-3 flex items-center justify-center bg-[#f6f2e8] bg-[linear-gradient(45deg,#d5cdba_25%,transparent_25%),linear-gradient(-45deg,#d5cdba_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#d5cdba_75%),linear-gradient(-45deg,transparent_75%,#d5cdba_75%)] bg-[length:16px_16px] bg-[position:0_0,0_8px,8px_-8px,-8px_0]">
-                <img
-                  src={cutout.dataUrl}
-                  alt={itemName || 'Cutout preview'}
-                  className="max-h-[230px] w-auto max-w-full object-contain"
-                />
-              </div>
 
-              <div className="flex flex-col gap-2">
-                <label className="block">
-                  <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
-                    ITEM NAME
-                  </span>
-                  <input
-                    type="text"
-                    value={itemName}
-                    onChange={(event) => setItemName(event.target.value)}
-                    placeholder="e.g. Ceramic vase"
-                    maxLength={48}
-                    className="w-full bg-white border-2 border-[#1d1b18] px-2.5 py-1.5 font-pixel-body text-xl leading-none text-[#1d1b18] placeholder:text-[#8b8273]"
+              <div className="bg-[#5a3a24] border-2 border-[#1d1b18] p-2">
+                <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2 flex items-center justify-center max-h-[220px] overflow-hidden">
+                  <img
+                    src={photo.dataUrl}
+                    alt={itemName || photo.originalName}
+                    className="max-h-[190px] w-auto max-w-full object-contain"
                   />
-                </label>
-
-                <div>
-                  <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
-                    SPOT (
-                    {spot === 'wall'
-                      ? 'BACK WALL'
-                      : spot === 'shelf'
-                        ? 'ROOM SHELF'
-                        : 'TAP FLOOR'}
-                    )
-                  </span>
-                  <div className="grid grid-cols-4 gap-[2px] bg-[#1d1b18] p-[2px]">
-                    {ITEM_SPOTS.map((option) => {
-                      const active = spot === option;
-                      return (
-                        <button
-                          key={option}
-                          type="button"
-                          onClick={() => setSpot(option)}
-                          aria-pressed={active}
-                          className={`min-h-[36px] font-pixel-display text-[8px] uppercase cursor-pointer ${
-                            active
-                              ? 'bg-[#1d1b18] text-[#f6f2e8]'
-                              : 'bg-[#d5cdba] text-[#575045] hover:bg-[#eae4d3]'
-                          }`}
-                        >
-                          {option}
-                        </button>
-                      );
-                    })}
-                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-[1fr_auto] gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRoomPickerOpen((prev) => !prev)}
-                  className="pixel-btn-primary min-h-[46px] font-pixel-display text-[10px] tracking-wide cursor-pointer"
-                >
-                  {roomPickerOpen ? 'CLOSE ROOMS' : 'PLACE'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  className="pixel-btn-surface min-h-[46px] px-3 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer"
-                >
-                  RETRY
-                </button>
+              <label className="block">
+                <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
+                  {t('memory.titleLabel')}
+                </span>
+                <input
+                  type="text"
+                  value={itemName}
+                  onChange={(event) => setItemName(event.target.value)}
+                  placeholder={t('memory.titlePlaceholderFrame')}
+                  maxLength={48}
+                  className="w-full bg-white border-2 border-[#1d1b18] px-2.5 py-1.5 font-pixel-body text-xl leading-none text-[#1d1b18] placeholder:text-[#8b8273]"
+                />
+              </label>
+
+              <div>
+                <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
+                  {t('memory.chooseRoom')}
+                </span>
+                <div className="inline-flex items-center min-h-[34px] px-3 bg-[#1d1b18] text-[#f6f2e8] font-pixel-display text-[8px] uppercase">
+                  {roomLabelMap.get(LIVING_ROOM_ID) ?? t('memory.livingRoom')}
+                </div>
               </div>
 
-              {roomPickerOpen ? (() => {
-                const eligibleRooms =
-                  spot === 'shelf' ? rooms.filter((r) => r.id !== 'living-room') : rooms;
-                return (
-                  <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2 flex flex-col gap-2">
-                    <span className="font-pixel-display text-[8px] text-[#1d1b18]">
-                      {spot === 'wall'
-                        ? 'PICK A ROOM (MOUNTS ON BACK WALL)'
-                        : spot === 'shelf'
-                          ? 'PICK A ROOM SHELF (NO HALL SHELF)'
-                          : 'PICK A ROOM (THEN TAP FLOOR)'}
+              <div>
+                <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
+                  {t('memory.chooseFrame')}
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['frame_left', 'frame_right'] as const).map((slotId) => {
+                    const occupant = frameOccupants[slotId];
+                    const active = selectedFrameSlot === slotId;
+                    const locked = Boolean(occupant) && occupant?.canDelete === false;
+                    const slotLabel =
+                      slotId === 'frame_left'
+                        ? t('memory.frameLeft')
+                        : t('memory.frameRight');
+
+                    return (
+                      <button
+                        key={slotId}
+                        type="button"
+                        disabled={locked || savingFrame}
+                        onClick={() => setSelectedFrameSlot(slotId)}
+                        aria-pressed={active}
+                        className={`min-h-[52px] p-2 border-2 border-[#1d1b18] flex flex-col items-start justify-center gap-0.5 text-left cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                            : 'pixel-btn-surface text-[#1d1b18]'
+                        }`}
+                      >
+                        <span className="font-pixel-display text-[8px] leading-tight">
+                          {slotLabel}
+                        </span>
+                        <span
+                          className={`font-pixel-body text-sm leading-tight truncate max-w-full ${
+                            active ? 'text-[#f4b41b]' : 'text-[#575045]'
+                          }`}
+                        >
+                          {!occupant
+                            ? t('memory.frameEmpty')
+                            : locked
+                              ? t('memory.frameLocked', {
+                                  name: occupant.creatorName || 'Family',
+                                })
+                              : t('memory.frameReplace', { title: occupant.name })}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={savingFrame || selectedFrameLocked}
+                onClick={() => void handleSaveFrame()}
+                className="pixel-btn-primary min-h-[46px] font-pixel-display text-[10px] tracking-wide cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {savingFrame ? t('memory.saving') : t('memory.placeFrame')}
+              </button>
+            </div>
+          ) : null}
+
+          {/* Shelf Branch (existing background removal, upright cutout on personal room shelf) */}
+          {memoryKind === 'shelf' ? (
+            <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-3 flex flex-col gap-3">
+              {processing ? (
+                <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel-display text-[8px] text-[#1d1b18] truncate">
+                      {progress.label}
                     </span>
-                    {eligibleRooms.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleSkipToCrop}
+                      className="pixel-btn-surface min-h-[30px] px-2.5 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer shrink-0"
+                    >
+                      {t('memory.cropMode')}
+                    </button>
+                  </div>
+                  <div className="w-full h-3 bg-white border-2 border-[#1d1b18] overflow-hidden">
+                    <div
+                      className="h-full bg-[#3f7a4c]"
+                      style={{
+                        width: `${progress.percent !== null ? progress.percent : 15}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : actionFailed ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRetry}
+                    className="pixel-btn-primary min-h-[44px] font-pixel-display text-[10px] cursor-pointer"
+                  >
+                    {t('memory.retry')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCropOpen(true)}
+                    className="pixel-btn-surface min-h-[44px] font-pixel-display text-[10px] text-[#1d1b18] cursor-pointer"
+                  >
+                    {t('memory.cropMode')}
+                  </button>
+                </div>
+              ) : null}
+
+              {cutout ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel-display text-[9px] text-[#1d1b18]">
+                      {t('memory.cutoutPreview')} (
+                      {cutout.source === 'manual-crop'
+                        ? t('memory.cropMode')
+                        : t('memory.autoMode')}
+                      )
+                    </span>
+                    <span className="font-pixel-body text-base leading-none text-[#575045]">
+                      {cutout.width}x{cutout.height}
+                    </span>
+                  </div>
+
+                  <div className="border-2 border-[#1d1b18] min-h-[160px] max-h-[220px] p-3 flex items-center justify-center bg-[#f6f2e8] bg-[linear-gradient(45deg,#d5cdba_25%,transparent_25%),linear-gradient(-45deg,#d5cdba_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#d5cdba_75%),linear-gradient(-45deg,transparent_75%,#d5cdba_75%)] bg-[length:16px_16px] bg-[position:0_0,0_8px,8px_-8px,-8px_0]">
+                    <img
+                      src={cutout.dataUrl}
+                      alt={itemName || 'Cutout preview'}
+                      className="max-h-[190px] w-auto max-w-full object-contain"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSkipToCrop}
+                      disabled={applyingCrop}
+                      className="pixel-btn-surface min-h-[38px] font-pixel-display text-[8px] text-[#1d1b18] px-2 cursor-pointer"
+                    >
+                      {t('memory.manualCrop')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRetry}
+                      className="pixel-btn-surface min-h-[38px] font-pixel-display text-[8px] text-[#1d1b18] px-2 cursor-pointer"
+                    >
+                      {t('memory.retry')}
+                    </button>
+                  </div>
+
+                  <label className="block">
+                    <span className="font-pixel-display text-[8px] text-[#575045] block mb-1">
+                      {t('memory.titleLabel')}
+                    </span>
+                    <input
+                      type="text"
+                      value={itemName}
+                      onChange={(event) => setItemName(event.target.value)}
+                      placeholder={t('memory.titlePlaceholderShelf')}
+                      maxLength={48}
+                      className="w-full bg-white border-2 border-[#1d1b18] px-2.5 py-1.5 font-pixel-body text-xl leading-none text-[#1d1b18] placeholder:text-[#8b8273]"
+                    />
+                  </label>
+
+                  <div className="bg-[#eae4d3] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2">
+                    <span className="font-pixel-display text-[8px] text-[#1d1b18]">
+                      {t('memory.pickPersonalShelf')}
+                    </span>
+                    {personalRooms.length === 0 ? (
                       <p className="font-pixel-body text-lg text-[#575045] leading-snug">
-                        Add a family member room first to place items on a shelf.
+                        {t('memory.noPersonalRooms')}
                       </p>
                     ) : (
                       <div className="grid grid-cols-2 gap-1.5">
-                        {eligibleRooms.map((room) => (
-                          <button
-                            key={room.id}
-                            type="button"
-                            onClick={() => handlePickRoom(room.id)}
-                            className="pixel-btn-surface min-h-[38px] px-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer"
-                          >
-                            {room.label}
-                          </button>
-                        ))}
+                        {personalRooms.map((room) => {
+                          const used = savedItems.filter(
+                            (item) => item.roomId === room.id && item.spot === 'shelf',
+                          ).length;
+                          const isFull = used >= SHELF_MAX_SLOTS;
+                          return (
+                            <button
+                              key={room.id}
+                              type="button"
+                              onClick={() => handlePickShelfRoom(room.id, room.label, used)}
+                              className={`min-h-[44px] px-2 py-1.5 border-2 border-[#1d1b18] flex items-center justify-between gap-1.5 cursor-pointer ${
+                                isFull
+                                  ? 'bg-[#d5cdba] text-[#575045]'
+                                  : 'pixel-btn-surface text-[#1d1b18]'
+                              }`}
+                            >
+                              <span className="font-pixel-display text-[8px] uppercase truncate">
+                                {room.label}
+                              </span>
+                              <span
+                                className={`px-1 py-0.5 font-pixel-display text-[7px] shrink-0 border border-[#1d1b18] ${
+                                  isFull
+                                    ? 'bg-[#b93524] text-white'
+                                    : 'bg-white text-[#1d1b18]'
+                                }`}
+                              >
+                                {isFull
+                                  ? t('memory.shelfFullBadge')
+                                  : t('memory.shelfSlots', { used })}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
-                );
-              })() : null}
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
       )}
 
-      {/* Minimal Saved Items List (IndexedDB) */}
+      {/* Saved Memories & Kept Floor Items List */}
       {savedItems.length > 0 ? (
         <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between">
             <span className="font-pixel-display text-[9px] text-[#1d1b18]">
-              SAVED ITEMS ({savedItems.length})
+              {t('memory.savedListTitle', { count: savedItems.length })}
             </span>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -550,25 +793,26 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                     {item.name}
                   </div>
                   <div className="font-pixel-display text-[7px] text-[#575045] uppercase mt-1 truncate">
-                    {roomLabelMap.get(item.roomId) ?? item.roomId} · {item.spot}
-                    {item.modelParts ? ' · 3D' : ''}
+                    {roomLabelMap.get(item.roomId) ?? item.roomId} · {kindBadgeLabel(item)}
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onOpenRoom(item.roomId)}
+                  onClick={() => onOpenRoom(item.roomId, item.id)}
                   className="pixel-btn-surface min-h-[32px] px-2 font-pixel-display text-[7px] text-[#1d1b18] cursor-pointer shrink-0"
                 >
-                  VIEW
+                  {t('memory.view')}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteItem(item.id)}
-                  aria-label={`Delete ${item.name}`}
-                  className="bg-[#b93524] text-white border-2 border-[#1d1b18] min-h-[32px] px-2 font-pixel-display text-[7px] cursor-pointer shrink-0"
-                >
-                  DEL
-                </button>
+                {item.canDelete !== false ? (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteItem(item.id)}
+                    aria-label={`Delete ${item.name}`}
+                    className="bg-[#b93524] text-white border-2 border-[#1d1b18] min-h-[32px] px-2 font-pixel-display text-[7px] cursor-pointer shrink-0"
+                  >
+                    {t('memory.delete')}
+                  </button>
+                ) : null}
               </div>
             ))}
           </div>

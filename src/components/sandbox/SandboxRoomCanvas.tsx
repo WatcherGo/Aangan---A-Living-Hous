@@ -26,6 +26,10 @@ import {
 } from '../../types/pet';
 import { buildVoxelHuman, VoxelHumanRefs } from './voxel/voxelHumanBuilder';
 import { buildVoxelItemMesh } from './voxel/voxelItemBuilder';
+import {
+  buildFlatShelfCutoutMesh,
+  buildWallFramePhotoMesh,
+} from './voxel/voxelMemoryMeshes';
 import { buildModelGroup } from './voxel/voxelModelBuilder';
 import { createVoxelResourceTracker } from './voxel/voxelMaterials';
 import { clampDeltaTime, shortestAngleDiff } from './voxel/voxelMath';
@@ -106,7 +110,7 @@ interface SandboxRoomCanvasProps {
   placedItems?: PlacedRoomItem[];
   placementActive?: boolean;
   placementSpot?: ItemSpot | null;
-  onPlaceOnFloor?: (x: number, y: number, z: number) => void;
+  onPlaceOnFloor?: (x: number, y: number, z: number, slotId?: string) => void;
   onSelectPlacedItem?: (itemId: string) => void;
   onFocusChange?: (label: string | null) => void;
   tourPaused?: boolean;
@@ -813,11 +817,14 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       syncAvatarFocus(true);
     }
 
-    // Dedicated group for user-placed items (wall PNG cutouts + floor/table 3D primitive groups)
+    // Dedicated group for user-placed items (real wall photos, flat shelf cutouts, and legacy floor items)
     let itemsDisposed = false;
     const placedItemsGroup = new THREE.Group();
     scene.add(placedItemsGroup);
-    const builtItemsMap = new Map<string, { object: THREE.Object3D; dispose: () => void }>();
+    const builtItemsMap = new Map<
+      string,
+      { object: THREE.Object3D; pngDataUrl: string; spot: ItemSpot; dispose: () => void }
+    >();
     const pendingItemIds = new Set<string>();
 
     const syncPlacedItems = (items: PlacedRoomItem[]) => {
@@ -835,16 +842,30 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       for (const item of items) {
         const existing = builtItemsMap.get(item.id);
         if (existing) {
-          existing.object.position.set(item.x, item.y, item.z);
-          continue;
+          if (existing.pngDataUrl === item.pngDataUrl && existing.spot === item.spot) {
+            existing.object.position.set(item.x, item.y, item.z);
+            continue;
+          }
+          placedItemsGroup.remove(existing.object);
+          existing.dispose();
+          builtItemsMap.delete(item.id);
         }
-        if (item.spot !== 'wall' && item.modelParts && item.modelParts.length > 0) {
+        if (
+          item.spot !== 'wall' &&
+          item.spot !== 'shelf' &&
+          item.modelParts &&
+          item.modelParts.length > 0
+        ) {
           try {
             const built = buildModelGroup(item.modelParts);
             built.object.userData.placedItemId = item.id;
             built.object.position.set(item.x, item.y, item.z);
             placedItemsGroup.add(built.object);
-            builtItemsMap.set(item.id, built);
+            builtItemsMap.set(item.id, {
+              ...built,
+              pngDataUrl: item.pngDataUrl,
+              spot: item.spot,
+            });
           } catch (err) {
             console.warn('[model-item] failed to build:', err instanceof Error ? err.message : err);
           }
@@ -852,7 +873,24 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         }
         if (pendingItemIds.has(item.id)) continue;
         pendingItemIds.add(item.id);
-        buildVoxelItemMesh(item.pngDataUrl, item.spot)
+
+        const buildPromise =
+          item.spot === 'wall'
+            ? buildWallFramePhotoMesh(item.pngDataUrl).then((res) => ({
+                object: res.object,
+                dispose: res.dispose,
+              }))
+            : item.spot === 'shelf'
+              ? buildFlatShelfCutoutMesh(item.pngDataUrl).then((res) => ({
+                  object: res.object,
+                  dispose: res.dispose,
+                }))
+              : buildVoxelItemMesh(item.pngDataUrl, item.spot).then((res) => ({
+                  object: res.mesh as THREE.Object3D,
+                  dispose: res.dispose,
+                }));
+
+        buildPromise
           .then((built) => {
             pendingItemIds.delete(item.id);
             const stillWanted = placedItemsRef.current.some((entry) => entry.id === item.id);
@@ -861,14 +899,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
               return;
             }
             const latest = placedItemsRef.current.find((entry) => entry.id === item.id) ?? item;
-            built.mesh.userData.placedItemId = latest.id;
-            built.mesh.position.set(latest.x, latest.y, latest.z);
-            placedItemsGroup.add(built.mesh);
-            builtItemsMap.set(item.id, { object: built.mesh, dispose: built.dispose });
+            built.object.userData.placedItemId = latest.id;
+            built.object.position.set(latest.x, latest.y, latest.z);
+            placedItemsGroup.add(built.object);
+            builtItemsMap.set(item.id, {
+              object: built.object,
+              pngDataUrl: latest.pngDataUrl,
+              spot: latest.spot,
+              dispose: built.dispose,
+            });
           })
           .catch((err) => {
             pendingItemIds.delete(item.id);
-            console.warn('[voxel-item] failed to build:', err instanceof Error ? err.message : err);
+            console.warn('[memory-item] failed to build:', err instanceof Error ? err.message : err);
           });
       }
     };
@@ -1039,12 +1082,16 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         room.shelfSlots &&
         room.shelfSlots.length > 0
       ) {
+        const shelfItems = placedItemsRef.current.filter((item) => item.spot === 'shelf');
         const occupiedKeys = new Set(
-          placedItemsRef.current
-            .filter((item) => item.spot === 'shelf')
-            .map((item) => makeShelfSlotKey(item.x, item.y, item.z)),
+          shelfItems.map((item) => makeShelfSlotKey(item.x, item.y, item.z)),
         );
-        const openSlots = room.shelfSlots.filter((slot) => !occupiedKeys.has(slot.key));
+        const occupiedSlotIds = new Set(
+          shelfItems.map((item) => item.slotId).filter((id): id is string => Boolean(id)),
+        );
+        const openSlots = room.shelfSlots.filter(
+          (slot) => !occupiedKeys.has(slot.key) && !occupiedSlotIds.has(slot.id),
+        );
         if (openSlots.length > 0) {
           const slotHits = raycaster.intersectObjects(
             openSlots.map((slot) => slot.hitBox),
@@ -1058,6 +1105,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
                 matchedSlot.worldPos.x,
                 matchedSlot.worldPos.y,
                 matchedSlot.worldPos.z,
+                matchedSlot.id,
               );
               emitStatus('PLACED ON SHELF');
               return;
@@ -1210,7 +1258,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
               zoomToObject(
                 matched.name.toUpperCase(),
                 new THREE.Vector3(matched.x, matched.y, matched.z),
-                new THREE.Vector3(matched.x, matched.y + 0.08, matched.z + 2.55),
+                new THREE.Vector3(matched.x + 0.12, matched.y - 0.06, matched.z + 2.05),
               );
             } else if (matched.spot === 'shelf') {
               zoomToObject(
@@ -1441,13 +1489,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       if (room.setShelfPlacementHighlight) {
         const showShelfSlots =
           placementActiveRef.current && placementSpotRef.current === 'shelf';
-        const occupiedKeys = showShelfSlots
-          ? new Set(
-              placedItemsRef.current
-                .filter((item) => item.spot === 'shelf')
-                .map((item) => makeShelfSlotKey(item.x, item.y, item.z)),
-            )
-          : new Set<string>();
+        const occupiedKeys = new Set<string>();
+        if (showShelfSlots) {
+          for (const item of placedItemsRef.current) {
+            if (item.spot !== 'shelf') continue;
+            occupiedKeys.add(makeShelfSlotKey(item.x, item.y, item.z));
+            if (item.slotId && room.shelfSlots) {
+              const matchedSlot = room.shelfSlots.find((slot) => slot.id === item.slotId);
+              if (matchedSlot) {
+                occupiedKeys.add(matchedSlot.key);
+              }
+            }
+          }
+        }
         room.setShelfPlacementHighlight(showShelfSlots, occupiedKeys);
 
         if (showShelfSlots && !lastShelfPlacementZoom) {
