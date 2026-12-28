@@ -569,6 +569,18 @@ export function createSarvamRouter() {
       const rawTimeZone =
         typeof req.body?.timeZone === 'string' ? req.body.timeZone.trim().slice(0, 64) : '';
       const timeZone = /^[A-Za-z0-9_/+.-]{1,64}$/.test(rawTimeZone) ? rawTimeZone : 'UTC';
+      const rawCallerMemberId =
+        typeof req.body?.callerMemberId === 'string'
+          ? req.body.callerMemberId.trim().slice(0, 48)
+          : '';
+      const rawLocalDateTime =
+        typeof req.body?.localDateTime === 'string'
+          ? req.body.localDateTime.trim().slice(0, 48)
+          : '';
+      const rawUtcOffset =
+        typeof req.body?.utcOffset === 'string'
+          ? req.body.utcOffset.trim().slice(0, 12)
+          : '';
 
       interface CleanMember {
         id: string;
@@ -639,7 +651,9 @@ export function createSarvamRouter() {
           ? cleanMembers
               .map(
                 (m) =>
-                  `- id="${m.id}", name="${m.name}", relation="${m.relation}", defaultLanguage="${m.defaultLanguageCode}"`,
+                  `- id="${m.id}", name="${m.name}", relation="${m.relation}", defaultLanguage="${m.defaultLanguageCode}"${
+                    rawCallerMemberId && m.id === rawCallerMemberId ? ' (this is the current user / "me")' : ''
+                  }`,
               )
               .join('\n')
           : '- No individual members listed; only "family-group".';
@@ -787,7 +801,7 @@ export function createSarvamRouter() {
 
       const systemPrompt = [
         'You are Aangan, a warm family assistant inside a shared home app.',
-        `Current UTC time: ${nowIso}. User timezone: ${timeZone}.`,
+        `Current UTC time: ${nowIso}. User timezone: ${timeZone}${rawUtcOffset ? ` (UTC${rawUtcOffset})` : ''}.${rawLocalDateTime ? ` User local time: ${rawLocalDateTime}.` : ''}`,
         'Read the user request and call exactly ONE tool: send_message, schedule_reminder, call, open_screen, or unknown.',
         'Family members in this house:',
         memberDirectory,
@@ -795,6 +809,7 @@ export function createSarvamRouter() {
         '- NEVER guess a family member or fallback to "family-group" when the recipient is omitted or ambiguous.',
         '- Only use recipientScope="family-group" when the user explicitly addresses everyone, the family, or family group.',
         '- If a recipient name/relation does not clearly match a member above or is omitted, set recipientScope="unclear" and recipientQuery="" (or keep the spoken name in recipientQuery for calls/rooms).',
+        '- For schedule_reminder: if the user says "remind me", match the member marked as current user / "me" (or recipientScope="unclear" if none is marked). NEVER guess a reminder date or time: only set remindAtIso (with explicit timezone offset) and timeUnclear=false when a specific time, date, or relative delay (e.g. "in 15 minutes", "tonight at 8pm", "tomorrow 9am") is clearly given; otherwise set remindAtIso="" and timeUnclear=true.',
         '- Supported language codes: en-IN, hi-IN, bn-IN, ta-IN, te-IN, kn-IN, ml-IN, mr-IN, gu-IN, pa-IN, od-IN.',
         '- Keep output concise, practical, and friendly. Never invent member IDs.',
       ].join('\n');
@@ -939,21 +954,87 @@ export function createSarvamRouter() {
       }
 
       if (toolName === 'schedule_reminder') {
+        const scope =
+          typeof parsedArgs.recipientScope === 'string' ? parsedArgs.recipientScope.trim() : '';
+        const rawTarget =
+          typeof parsedArgs.recipientQuery === 'string' ? parsedArgs.recipientQuery.trim() : '';
         const rawReminder =
           typeof parsedArgs.reminderText === 'string' ? parsedArgs.reminderText.trim() : '';
         const reminderText = (rawReminder || prompt).slice(0, maxTextLength);
+        const rawLang =
+          typeof parsedArgs.targetLanguageCode === 'string'
+            ? parsedArgs.targetLanguageCode.trim()
+            : '';
+        const explicitLanguageCode = ALLOWED_LANGUAGE_CODES.has(rawLang) ? rawLang : undefined;
+
         const rawRemindAt =
           typeof parsedArgs.remindAtIso === 'string' ? parsedArgs.remindAtIso.trim().slice(0, 48) : '';
         const parsedRemindMs = rawRemindAt ? Date.parse(rawRemindAt) : NaN;
-        const remindAtIso = Number.isFinite(parsedRemindMs)
+        const nowMs = Date.now();
+        const maxHorizonMs = 366 * 24 * 60 * 60 * 1000;
+        const hasValidFutureTime =
+          !Boolean(parsedArgs.timeUnclear) &&
+          Number.isFinite(parsedRemindMs) &&
+          parsedRemindMs > nowMs + 5_000 &&
+          parsedRemindMs <= nowMs + maxHorizonMs;
+        const remindAtIso = hasValidFutureTime
           ? new Date(parsedRemindMs).toISOString()
           : undefined;
+        const timeUnclear = !remindAtIso;
+
+        const match = resolveMemberStrict(rawTarget);
+        let recipientPayload:
+          | {
+              recipientUnclear: false;
+              threadId: string;
+              recipientLabel: string;
+              targetLanguageCode: string;
+              speaker: 'priya' | 'shubh';
+            }
+          | {
+              recipientUnclear: true;
+              requestedName?: string;
+              explicitLanguageCode?: string;
+            };
+
+        if (
+          (scope === 'member' && match.status === 'member') ||
+          (scope !== 'unclear' && match.status === 'member')
+        ) {
+          recipientPayload = {
+            recipientUnclear: false,
+            threadId: match.member.id,
+            recipientLabel: match.member.name,
+            targetLanguageCode: explicitLanguageCode || match.member.defaultLanguageCode,
+            speaker: match.member.speaker,
+          };
+        } else if (
+          scope === 'family-group' &&
+          (match.status === 'family-group' || match.status === 'empty')
+        ) {
+          recipientPayload = {
+            recipientUnclear: false,
+            threadId: 'family-group',
+            recipientLabel: 'Family Group',
+            targetLanguageCode: explicitLanguageCode || 'hi-IN',
+            speaker: 'priya',
+          };
+        } else {
+          recipientPayload = {
+            recipientUnclear: true,
+            ...(rawTarget && match.status === 'unclear'
+              ? { requestedName: rawTarget.slice(0, 32) }
+              : {}),
+            ...(explicitLanguageCode ? { explicitLanguageCode } : {}),
+          };
+        }
 
         res.json({
           action: 'schedule_reminder',
+          ...recipientPayload,
           reminderText,
           ...(remindAtIso ? { remindAtIso } : {}),
-          timeUnclear: Boolean(parsedArgs.timeUnclear) || !remindAtIso,
+          timeUnclear,
         });
         return;
       }

@@ -17,11 +17,13 @@ import {
   CreatedOnboardingMember,
   OnboardingScreen,
 } from './components/onboarding/OnboardingScreen';
-import { AskAanganModal } from './components/ask/AskAanganModal';
+import { AskAanganModal, ScheduledReminderItem } from './components/ask/AskAanganModal';
 import { RoomPhoneModal } from './components/sandbox/RoomPhoneModal';
+import { RoomTourTargets } from './components/sandbox/SandboxRoomCanvas';
 import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
 import { SpeechBubbleItem } from './components/sandbox/RoomSpeechBubbles';
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
+import { SpotlightTour } from './components/tour/SpotlightTour';
 import { I18nKey, useI18n } from './i18n/I18nContext';
 import {
   setSarvamAuthTokenGetter,
@@ -119,11 +121,24 @@ interface PetSyncAdapter {
 interface HouseWorkspaceProps {
   mode: 'demo' | 'account';
   hasConvex: boolean;
+  houseScope?: string;
   houseInfo?: HouseAccountInfo | null;
+  accountTourCompleted?: boolean;
+  onCompleteAccountTour?: () => Promise<void> | void;
   syncedMemberAdapter?: MemberSyncAdapter;
   syncedChatAdapter?: ChatSyncAdapter;
   syncedPetAdapter?: PetSyncAdapter;
+  reminders?: ScheduledReminderItem[];
   onSendGift?: (input: { memberId: string; giftType: GiftType; note?: string }) => Promise<void>;
+  onScheduleReminder?: (input: {
+    threadId: ChatThreadId;
+    recipientLabel: string;
+    text: string;
+    targetLanguageCode: SarvamLanguageCode;
+    speaker: 'priya' | 'shubh';
+    remindAt: number;
+  }) => Promise<void>;
+  onCancelReminder?: (reminderId: string) => Promise<void>;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
 }
@@ -131,11 +146,17 @@ interface HouseWorkspaceProps {
 function HouseWorkspace({
   mode,
   hasConvex,
+  houseScope,
   houseInfo,
+  accountTourCompleted,
+  onCompleteAccountTour,
   syncedMemberAdapter,
   syncedChatAdapter,
   syncedPetAdapter,
+  reminders,
   onSendGift,
+  onScheduleReminder,
+  onCancelReminder,
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
@@ -168,6 +189,14 @@ function HouseWorkspace({
   const [talkPhoneEditMember, setTalkPhoneEditMember] = useState<FamilyMember | null>(null);
   const [demoChatVersion, setDemoChatVersion] = useState(0);
   const [speechBubbles, setSpeechBubbles] = useState<SpeechBubbleItem[]>([]);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourTargetsNeeded, setTourTargetsNeeded] = useState(false);
+  const [tourTargets, setTourTargets] = useState<RoomTourTargets>({
+    character: null,
+    telephone: null,
+  });
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const autoTourCheckedRef = useRef(false);
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
   const messagesSeededRef = useRef(false);
 
@@ -177,6 +206,11 @@ function HouseWorkspace({
   const isHouseOwner = syncedMemberAdapter ? syncedMemberAdapter.myRole === 'owner' : true;
   const isDemoHouse = mode === 'demo' || Boolean(houseInfo?.isDemo);
   const voiceEnabled = mode === 'account';
+  const tourSessionKey = isDemoHouse
+    ? houseScope
+      ? `aangan_demo_tour_done_${houseScope}`
+      : 'aangan_demo_tour_done_local'
+    : null;
   const hasOwnMessage = Boolean(
     syncedChatAdapter?.messages.some((message) => message.isOwnMessage),
   );
@@ -193,6 +227,89 @@ function HouseWorkspace({
   useEffect(() => {
     syncFromMemberLanguage(claimedMemberLang);
   }, [claimedMemberLang, syncFromMemberLanguage]);
+
+  useEffect(() => {
+    const el = appShellRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (!el) return;
+    el.inert = tourOpen;
+    return () => {
+      el.inert = false;
+    };
+  }, [tourOpen]);
+
+  useEffect(() => {
+    if (autoTourCheckedRef.current) return;
+    if (!membersHydrated) return;
+    if (!isSyncedAccount && !onboardingDone) return;
+    if (settingsOpen || askAanganOpen || talkPhoneModalOpen || talkPhoneEditMember) return;
+
+    autoTourCheckedRef.current = true;
+
+    if (isDemoHouse) {
+      let done = false;
+      try {
+        done = Boolean(tourSessionKey && window.sessionStorage.getItem(tourSessionKey) === '1');
+      } catch {
+        done = false;
+      }
+      if (!done) {
+        setActiveNavTab('home');
+        setActiveRoomId(LIVING_ROOM_ID);
+        setSelectedMember(null);
+        setChatMemberId(null);
+        setTourOpen(true);
+      }
+      return;
+    }
+
+    if (accountTourCompleted === false) {
+      setActiveNavTab('home');
+      setActiveRoomId(LIVING_ROOM_ID);
+      setSelectedMember(null);
+      setChatMemberId(null);
+      setTourOpen(true);
+    }
+  }, [
+    membersHydrated,
+    isSyncedAccount,
+    onboardingDone,
+    settingsOpen,
+    askAanganOpen,
+    talkPhoneModalOpen,
+    talkPhoneEditMember,
+    isDemoHouse,
+    tourSessionKey,
+    accountTourCompleted,
+  ]);
+
+  const handleFinishTour = useCallback(() => {
+    setTourOpen(false);
+    setTourTargetsNeeded(false);
+    if (isDemoHouse && tourSessionKey) {
+      try {
+        window.sessionStorage.setItem(tourSessionKey, '1');
+      } catch {
+        // Ignore sessionStorage errors
+      }
+    } else if (!isDemoHouse && !accountTourCompleted) {
+      void Promise.resolve(onCompleteAccountTour?.()).catch((err) => {
+        console.warn('[tour] completeTour failed:', err instanceof Error ? err.message : err);
+      });
+    }
+  }, [isDemoHouse, tourSessionKey, accountTourCompleted, onCompleteAccountTour]);
+
+  const handleReplayTour = useCallback(() => {
+    setActiveNavTab('home');
+    setActiveRoomId(LIVING_ROOM_ID);
+    setSelectedMember(null);
+    setChatMemberId(null);
+    setPendingPlacement(null);
+    setAskAanganOpen(false);
+    setTalkPhoneModalOpen(false);
+    setTalkPhoneEditMember(null);
+    setTourTargetsNeeded(false);
+    setTourOpen(true);
+  }, []);
 
   const memberLocations: MemberLocation[] = useMemo(
     () =>
@@ -787,13 +904,20 @@ function HouseWorkspace({
   }
 
   return (
-    <div className="w-full h-dvh bg-[#eae4d3] flex flex-col overflow-hidden">
-      {/* Reserve exact bottom space for fixed pixel navbar so content is never covered */}
-      <div className="flex-1 min-h-0 flex flex-col pb-[calc(58px+env(safe-area-inset-bottom))]">
-        {showHomeRoom || showFamilyRoom ? (
-          <SandboxGameScreen
-            key={effectiveRoomId}
-            roomKey={effectiveRoomId}
+    <>
+      <div
+        ref={appShellRef}
+        className="w-full h-dvh bg-[#eae4d3] flex flex-col overflow-hidden"
+      >
+        {/* Reserve exact bottom space for fixed pixel navbar so content is never covered */}
+        <div className="flex-1 min-h-0 flex flex-col pb-[calc(58px+env(safe-area-inset-bottom))]">
+          {showHomeRoom || showFamilyRoom ? (
+            <SandboxGameScreen
+              key={effectiveRoomId}
+              roomKey={effectiveRoomId}
+              tourPaused={tourOpen}
+              tourTargetsActive={tourOpen && tourTargetsNeeded}
+              onTourTargetsChange={setTourTargets}
             isMemberRoom={activeRoomMember !== null}
             roomColorOverrides={activeRoomMember?.roomColors}
             activePet={activePet}
@@ -936,6 +1060,7 @@ function HouseWorkspace({
         houseInfo={houseInfo}
         onSignOut={onSignOut}
         onExitDemo={onExitDemo}
+        onReplayTour={handleReplayTour}
         onClose={() => setSettingsOpen(false)}
       />
 
@@ -973,8 +1098,11 @@ function HouseWorkspace({
           claimedMemberId={activeClaimedMemberId}
           members={familyMembers}
           petNames={housePets.map((pet) => pet.name)}
+          reminders={reminders}
           onClose={() => setAskAanganOpen(false)}
           onSendMessage={handleSendAskAanganMessage}
+          onScheduleReminder={onScheduleReminder}
+          onCancelReminder={onCancelReminder}
           onOpenChatTab={(threadId) => {
             setSelectedMember(null);
             setChatMemberId(threadId === FAMILY_GROUP_ID ? null : threadId);
@@ -1019,6 +1147,14 @@ function HouseWorkspace({
         />
       ) : null}
     </div>
+
+      <SpotlightTour
+        isOpen={tourOpen}
+        tourTargets={tourTargets}
+        onStepTargetsNeeded={setTourTargetsNeeded}
+        onFinish={handleFinishTour}
+      />
+    </>
   );
 }
 
@@ -1098,12 +1234,20 @@ function AccountWorkspace({
   const lastPetsRef = useRef<
     Exclude<typeof rawSyncedPets, undefined | null> | null
   >(null);
+  const rawSyncedReminders = useQuery(
+    api.reminders.listReminders,
+    houseState?.claimedMemberId ? {} : 'skip',
+  );
+  const lastRemindersRef = useRef<
+    Exclude<typeof rawSyncedReminders, undefined | null> | null
+  >(null);
 
   const prevScopeForCollectionsRef = useRef(houseScope);
   if (prevScopeForCollectionsRef.current !== houseScope) {
     prevScopeForCollectionsRef.current = houseScope;
     lastMessagesRef.current = null;
     lastPetsRef.current = null;
+    lastRemindersRef.current = null;
   }
   if (rawSyncedMessages != null) {
     lastMessagesRef.current = rawSyncedMessages;
@@ -1111,18 +1255,25 @@ function AccountWorkspace({
   if (rawSyncedPets != null) {
     lastPetsRef.current = rawSyncedPets;
   }
+  if (rawSyncedReminders != null) {
+    lastRemindersRef.current = rawSyncedReminders;
+  }
   const syncedMessages =
     rawSyncedMessages ?? lastMessagesRef.current ?? undefined;
   const syncedPets = rawSyncedPets ?? lastPetsRef.current ?? undefined;
+  const syncedReminders =
+    rawSyncedReminders ?? lastRemindersRef.current ?? undefined;
 
   useEffect(() => {
     return () => {
       lastHouseStateRef.current = null;
       lastMessagesRef.current = null;
       lastPetsRef.current = null;
+      lastRemindersRef.current = null;
     };
   }, []);
   const completeHouseOnboarding = useMutation(api.members.completeHouseOnboarding);
+  const completeTourMutation = useMutation(api.members.completeTour);
   const claimMember = useMutation(api.members.claimMember);
   const saveAndClaimMember = useMutation(api.members.saveAndClaimMember);
   const upsertMember = useMutation(api.members.upsertMember);
@@ -1133,6 +1284,8 @@ function AccountWorkspace({
   const generateUploadUrl = useMutation(api.chat.generateUploadUrl);
   const sendChatMessage = useMutation(api.chat.sendMessage);
   const sendGiftMutation = useMutation(api.chat.sendGift);
+  const createReminderMutation = useMutation(api.reminders.createReminder);
+  const cancelReminderMutation = useMutation(api.reminders.cancelReminder);
   const ensureDefaultPet = useMutation(api.pets.ensureDefaultPet);
   const upsertPet = useMutation(api.pets.upsertPet);
   const deletePet = useMutation(api.pets.deletePet);
@@ -1211,10 +1364,27 @@ function AccountWorkspace({
         translatedText: msg.translatedText,
         targetLanguageCode: msg.targetLanguageCode as SarvamLanguageCode,
         ...(msg.giftType ? { giftType: msg.giftType } : {}),
+        ...(msg.isReminder ? { isReminder: true } : {}),
         audioUrl: msg.audioUrl,
         createdAtIso: msg.createdAtIso,
       })),
     [syncedMessages],
+  );
+
+  const mappedReminders: ScheduledReminderItem[] = useMemo(
+    () =>
+      (syncedReminders ?? []).map((item) => ({
+        id: item.id,
+        threadId: item.threadId,
+        recipientLabel: item.recipientLabel,
+        creatorName: item.creatorName,
+        originalText: item.originalText,
+        translatedText: item.translatedText,
+        targetLanguageCode: item.targetLanguageCode as SarvamLanguageCode,
+        remindAt: item.remindAt,
+        canCancel: item.canCancel,
+      })),
+    [syncedReminders],
   );
 
   const syncedChatAdapter: ChatSyncAdapter = useMemo(
@@ -1337,15 +1507,63 @@ function AccountWorkspace({
       key={houseScope}
       mode="account"
       hasConvex={true}
+      houseScope={houseScope}
       houseInfo={{
         ...houseInfo,
         claimedMemberName: claimedMember?.name ?? null,
       }}
+      accountTourCompleted={houseState.tourCompleted}
+      onCompleteAccountTour={async () => {
+        await completeTourMutation({});
+      }}
       syncedMemberAdapter={syncedAdapter}
       syncedChatAdapter={syncedChatAdapter}
       syncedPetAdapter={syncedPetAdapter}
+      reminders={mappedReminders}
       onSendGift={async (input) => {
         await sendGiftMutation(input);
+      }}
+      onScheduleReminder={async (input) => {
+        const trimmed = input.text.trim();
+        if (!trimmed) {
+          throw new Error('Please enter a reminder.');
+        }
+        const result = await translateAndSpeakMessage({
+          text: trimmed,
+          targetLanguageCode: input.targetLanguageCode,
+          speaker: input.speaker,
+        });
+        const audioBlob = base64ToWavBlob(result.audioBase64);
+        const uploadUrl = await generateUploadUrl({});
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'audio/wav' },
+          body: audioBlob,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('Could not upload reminder audio to storage.');
+        }
+        const uploadJson = (await uploadRes.json()) as {
+          storageId?: Id<'_storage'>;
+        };
+        if (!uploadJson.storageId) {
+          throw new Error('Audio upload did not return a storage ID.');
+        }
+        await createReminderMutation({
+          threadId: input.threadId,
+          recipientLabel: input.recipientLabel,
+          originalText: trimmed,
+          translatedText: result.translatedText,
+          targetLanguageCode: result.targetLanguageCode,
+          speaker: input.speaker,
+          remindAt: input.remindAt,
+          audioStorageId: uploadJson.storageId,
+        });
+      }}
+      onCancelReminder={async (reminderId) => {
+        await cancelReminderMutation({
+          reminderId: reminderId as Id<'reminders'>,
+        });
       }}
       onSignOut={onSignOut}
     />
@@ -1528,6 +1746,11 @@ function ConvexGate() {
   };
 
   const handleExitDemo = () => {
+    try {
+      window.sessionStorage.removeItem('aangan_demo_tour_done_local');
+    } catch {
+      // Ignore sessionStorage errors
+    }
     setStoredDemoModeFlag(false);
     setDemoMode(false);
   };

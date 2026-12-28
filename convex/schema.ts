@@ -52,6 +52,7 @@ export default defineSchema({
     role: v.union(v.literal('owner'), v.literal('member')),
     claimedMemberId: v.optional(v.string()),
     joinedAt: v.number(),
+    tourCompletedAt: v.optional(v.number()),
   })
     .index('by_userId', ['userId'])
     .index('by_houseId', ['houseId'])
@@ -100,10 +101,32 @@ export default defineSchema({
       ),
     ),
     audioStorageId: v.optional(v.id('_storage')),
+    isReminder: v.optional(v.boolean()),
     createdAt: v.number(),
   })
     .index('by_houseId_createdAt', ['houseId', 'createdAt'])
     .index('by_houseId_threadId_createdAt', ['houseId', 'threadId', 'createdAt']),
+  reminders: defineTable({
+    houseId: v.id('houses'),
+    createdByUserId: v.id('users'),
+    createdByMemberId: v.optional(v.string()),
+    creatorName: v.string(),
+    threadId: v.string(),
+    recipientLabel: v.string(),
+    originalText: v.string(),
+    translatedText: v.string(),
+    targetLanguageCode: v.string(),
+    speaker: v.union(v.literal('priya'), v.literal('shubh')),
+    audioStorageId: v.optional(v.id('_storage')),
+    remindAt: v.number(),
+    status: v.union(
+      v.literal('scheduled'),
+      v.literal('sent'),
+      v.literal('cancelled'),
+    ),
+    scheduledFunctionId: v.optional(v.id('_scheduled_functions')),
+    createdAt: v.number(),
+  }).index('by_houseId_status_remindAt', ['houseId', 'status', 'remindAt']),
   housePets: defineTable({
     houseId: v.id('houses'),
     petId: v.string(),

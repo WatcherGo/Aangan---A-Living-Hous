@@ -37,6 +37,7 @@ export interface ChatMessage {
   translatedText: string;
   targetLanguageCode: SarvamLanguageCode;
   giftType?: GiftType;
+  isReminder?: boolean;
   audioBase64?: string;
   audioUrl?: string | null;
   createdAtIso: string;

@@ -14,6 +14,7 @@ import type * as demoLimits from "../demoLimits.js";
 import type * as houses from "../houses.js";
 import type * as members from "../members.js";
 import type * as pets from "../pets.js";
+import type * as reminders from "../reminders.js";
 import type * as users from "../users.js";
 
 import type {
@@ -29,6 +30,7 @@ declare const fullApi: ApiFromModules<{
   houses: typeof houses;
   members: typeof members;
   pets: typeof pets;
+  reminders: typeof reminders;
   users: typeof users;
 }>;
 

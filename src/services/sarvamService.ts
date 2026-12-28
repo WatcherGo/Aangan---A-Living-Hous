@@ -59,7 +59,21 @@ export type AskAanganAction =
     }
   | {
       action: 'schedule_reminder';
+      recipientUnclear: false;
+      threadId: string;
+      recipientLabel: string;
       reminderText: string;
+      targetLanguageCode: SarvamLanguageCode;
+      speaker: 'priya' | 'shubh';
+      remindAtIso?: string;
+      timeUnclear: boolean;
+    }
+  | {
+      action: 'schedule_reminder';
+      recipientUnclear: true;
+      requestedName?: string;
+      reminderText: string;
+      explicitLanguageCode?: SarvamLanguageCode;
       remindAtIso?: string;
       timeUnclear: boolean;
     }
@@ -198,10 +212,24 @@ export async function dictateAudioClip(
   };
 }
 
+function formatLocalIsoWithOffset(date: Date): { localDateTime: string; utcOffset: string } {
+  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+  const offsetMinutes = -date.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const hours = pad(offsetMinutes / 60);
+  const mins = pad(offsetMinutes % 60);
+  const utcOffset = `${sign}${hours}:${mins}`;
+  const localDateTime = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${utcOffset}`;
+  return { localDateTime, utcOffset };
+}
+
 export async function askAanganPlan(
   prompt: string,
   members: FamilyMember[],
+  options?: { callerMemberId?: string | null },
 ): Promise<AskAanganAction> {
+  const now = new Date();
+  const { localDateTime, utcOffset } = formatLocalIsoWithOffset(now);
   const timeZone =
     typeof Intl !== 'undefined'
       ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -211,8 +239,11 @@ export async function askAanganPlan(
     headers: getSarvamAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       prompt,
-      nowIso: new Date().toISOString(),
+      nowIso: now.toISOString(),
+      localDateTime,
+      utcOffset,
       timeZone,
+      ...(options?.callerMemberId ? { callerMemberId: options.callerMemberId } : {}),
       members: members.map((m) => ({
         id: m.id,
         name: m.name,
@@ -241,7 +272,12 @@ export async function askAanganPlan(
   }
 
   if (payload.action === 'schedule_reminder' && typeof payload.reminderText === 'string') {
-    return payload as AskAanganAction;
+    if (payload.recipientUnclear === true) {
+      return payload as AskAanganAction;
+    }
+    if (payload.recipientUnclear === false && payload.threadId) {
+      return payload as AskAanganAction;
+    }
   }
 
   if (payload.action === 'call') {

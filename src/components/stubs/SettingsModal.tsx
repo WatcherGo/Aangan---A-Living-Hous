@@ -20,6 +20,7 @@ interface SettingsModalProps {
   houseInfo?: HouseAccountInfo | null;
   onSignOut?: () => Promise<void> | void;
   onExitDemo?: () => void;
+  onReplayTour?: () => void;
   onClose: () => void;
 }
 
@@ -30,6 +31,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   houseInfo,
   onSignOut,
   onExitDemo,
+  onReplayTour,
   onClose,
 }) => {
   const { language, languages, setLanguage, t } = useI18n();
@@ -201,6 +203,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="mt-4 flex flex-col gap-2">
+          {onReplayTour ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onReplayTour();
+              }}
+              className="pixel-btn-surface w-full min-h-[42px] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer"
+            >
+              {t('tour.replay')}
+            </button>
+          ) : null}
 
           {mode === 'account' && onSignOut ? (
             <button

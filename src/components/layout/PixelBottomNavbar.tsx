@@ -58,6 +58,7 @@ export const PixelBottomNavbar: React.FC<PixelBottomNavbarProps> = ({
       <button
         key={id}
         type="button"
+        data-tour-id={id}
         onClick={() => onSelectTab(id)}
         aria-current={isActive ? 'page' : undefined}
         className={`min-h-[54px] h-full px-1 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none transition-none border-t-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1d1b18] ${
@@ -84,6 +85,7 @@ export const PixelBottomNavbar: React.FC<PixelBottomNavbarProps> = ({
 
         <button
           type="button"
+          data-tour-id="talk"
           onClick={onOpenTalk}
           disabled={talkDisabled || !onOpenTalk}
           aria-haspopup="dialog"

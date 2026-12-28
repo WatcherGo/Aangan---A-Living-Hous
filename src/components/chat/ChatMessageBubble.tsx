@@ -1,4 +1,5 @@
 import React from 'react';
+import { Bell } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
 import {
   ChatMessage,
@@ -64,9 +65,19 @@ export const ChatMessageBubble: React.FC<ChatMessageBubbleProps> = ({
             ) : null}
           </div>
         ) : (
-          <p className="font-pixel-body text-2xl leading-snug text-[#1d1b18] break-words">
-            {message.translatedText}
-          </p>
+          <div className="flex flex-col gap-1.5">
+            {message.isReminder ? (
+              <div className="inline-flex self-start items-center gap-1.5 bg-[#fef08a] border-2 border-[#1d1b18] px-2 py-1">
+                <Bell className="w-3.5 h-3.5 text-[#1d1b18]" strokeWidth={2.2} aria-hidden="true" />
+                <span className="font-pixel-display text-[8px] text-[#1d1b18] uppercase">
+                  REMINDER
+                </span>
+              </div>
+            ) : null}
+            <p className="font-pixel-body text-2xl leading-snug text-[#1d1b18] break-words">
+              {message.translatedText}
+            </p>
+          </div>
         )}
 
         {showOriginal ? (

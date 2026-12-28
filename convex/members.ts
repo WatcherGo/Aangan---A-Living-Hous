@@ -257,6 +257,7 @@ export const getHouseState = query({
       claimedMemberId: v.union(v.null(), v.string()),
       claimedMemberIds: v.array(v.string()),
       myRole: v.union(v.literal('owner'), v.literal('member')),
+      tourCompleted: v.boolean(),
       locations: v.array(memberLocationValidator),
     }),
   ),
@@ -329,6 +330,7 @@ export const getHouseState = query({
       claimedMemberId: myClaimedMemberId,
       claimedMemberIds,
       myRole: membership.role,
+      tourCompleted: Boolean(membership.tourCompletedAt),
       locations: memberDocs.map((doc) => {
         const saved = locationByMemberId.get(doc.memberId);
         const roomValid =
@@ -924,6 +926,23 @@ export const deleteAvatar = mutation({
       await ctx.db.delete(existingAvatar._id);
     }
 
+    return null;
+  },
+});
+
+export const completeTour = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const { house, membership } = await requireHouseMember(ctx);
+    if (house.isDemo) {
+      return null;
+    }
+    if (!membership.tourCompletedAt) {
+      await ctx.db.patch(membership._id, {
+        tourCompletedAt: Date.now(),
+      });
+    }
     return null;
   },
 });

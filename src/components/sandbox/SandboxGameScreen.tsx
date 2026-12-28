@@ -45,6 +45,7 @@ import {
 import {
   MultiPetActionEvent,
   QuirkId,
+  RoomTourTargets,
   SandboxBehaviorConfig,
   SandboxRoomCanvas,
   WeatherMode,
@@ -123,6 +124,9 @@ interface SandboxGameScreenProps {
   onSendGift?: (member: FamilyMember, giftType: GiftType, note: string) => Promise<void>;
   onSaveMember?: (member: FamilyMember, isNew: boolean) => Promise<void> | void;
   onDeleteMember?: (memberId: string) => Promise<void> | void;
+  tourPaused?: boolean;
+  tourTargetsActive?: boolean;
+  onTourTargetsChange?: (targets: RoomTourTargets) => void;
 }
 
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
@@ -167,6 +171,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onSendGift,
   onSaveMember,
   onDeleteMember,
+  tourPaused = false,
+  tourTargetsActive = false,
+  onTourTargetsChange,
 }) => {
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
@@ -523,6 +530,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           }}
           onFocusChange={setZoomFocusLabel}
           bubbleElementsRef={bubbleElementsRef}
+          tourPaused={tourPaused}
+          tourTargetsActive={tourTargetsActive}
+          onTourTargetsChange={onTourTargetsChange}
         />
 
         <RoomSpeechBubbles

@@ -49,6 +49,7 @@ const chatMessageReturnValidator = v.object({
   translatedText: v.string(),
   targetLanguageCode: v.string(),
   giftType: v.optional(giftTypeValidator),
+  isReminder: v.optional(v.boolean()),
   audioUrl: v.union(v.null(), v.string()),
   createdAtIso: v.string(),
 });
@@ -80,8 +81,21 @@ export const listMessages = query({
 
     recentDocs.reverse();
 
+    const visibleDocs = recentDocs.filter((doc) => {
+      if (!doc.isReminder || doc.threadId === FAMILY_GROUP_ID) {
+        return true;
+      }
+      const isCreator =
+        doc.senderUserId === userId ||
+        (Boolean(membership.claimedMemberId) &&
+          doc.senderMemberId === membership.claimedMemberId);
+      const isRecipient =
+        Boolean(membership.claimedMemberId) && doc.threadId === membership.claimedMemberId;
+      return isCreator || isRecipient;
+    });
+
     const results = await Promise.all(
-      recentDocs.map(async (doc) => {
+      visibleDocs.map(async (doc) => {
         const audioUrl = doc.audioStorageId
           ? await ctx.storage.getUrl(doc.audioStorageId)
           : null;
@@ -101,6 +115,7 @@ export const listMessages = query({
           translatedText: doc.translatedText,
           targetLanguageCode: doc.targetLanguageCode,
           ...(doc.giftType ? { giftType: doc.giftType } : {}),
+          ...(doc.isReminder ? { isReminder: true } : {}),
           audioUrl,
           createdAtIso: new Date(doc.createdAt).toISOString(),
         };

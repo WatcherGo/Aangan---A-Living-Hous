@@ -59,6 +59,18 @@ export interface MultiPetActionEvent {
   nonce: number;
 }
 
+export interface TourRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface RoomTourTargets {
+  character: TourRect | null;
+  telephone: TourRect | null;
+}
+
 interface SandboxRoomCanvasProps {
   roomKey?: string;
   showPet?: boolean;
@@ -97,6 +109,9 @@ interface SandboxRoomCanvasProps {
   onPlaceOnFloor?: (x: number, y: number, z: number) => void;
   onSelectPlacedItem?: (itemId: string) => void;
   onFocusChange?: (label: string | null) => void;
+  tourPaused?: boolean;
+  tourTargetsActive?: boolean;
+  onTourTargetsChange?: (targets: RoomTourTargets) => void;
 }
 
 type DayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -247,6 +262,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   onPlaceOnFloor,
   onSelectPlacedItem,
   onFocusChange,
+  tourPaused = false,
+  tourTargetsActive = false,
+  onTourTargetsChange,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -366,6 +384,15 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const onOpenPhoneRef = useRef(onOpenPhone);
   onOpenPhoneRef.current = onOpenPhone;
+
+  const tourPausedRef = useRef(tourPaused);
+  tourPausedRef.current = tourPaused;
+
+  const tourTargetsActiveRef = useRef(tourTargetsActive);
+  tourTargetsActiveRef.current = tourTargetsActive;
+
+  const onTourTargetsChangeRef = useRef(onTourTargetsChange);
+  onTourTargetsChangeRef.current = onTourTargetsChange;
 
   const commandQueueRef = useRef<{
     petActions: { petId: string; type: MultiPetActionType }[];
@@ -896,7 +923,75 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       raycaster.setFromCamera(ndcPointer, camera);
     };
 
+    const tourBox = new THREE.Box3();
+    const tourCornerVec = new THREE.Vector3();
+    let lastEmittedTourCharacter: TourRect | null = null;
+    let lastEmittedTourTelephone: TourRect | null = null;
+    let hadTourTargetsActive = false;
+
+    const projectTourBox = (obj: THREE.Object3D, padPx: number): TourRect | null => {
+      const canvasRect = renderer.domElement.getBoundingClientRect();
+      if (canvasRect.width <= 0 || canvasRect.height <= 0) return null;
+      obj.updateWorldMatrix(true, false);
+      tourBox.setFromObject(obj);
+      if (tourBox.isEmpty()) return null;
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let hasInFrustum = false;
+
+      const xs = [tourBox.min.x, tourBox.max.x];
+      const ys = [tourBox.min.y, tourBox.max.y];
+      const zs = [tourBox.min.z, tourBox.max.z];
+      for (const cx of xs) {
+        for (const cy of ys) {
+          for (const cz of zs) {
+            tourCornerVec.set(cx, cy, cz).project(camera);
+            if (tourCornerVec.z >= -1 && tourCornerVec.z <= 1) {
+              hasInFrustum = true;
+            }
+            const sx = canvasRect.left + (tourCornerVec.x * 0.5 + 0.5) * canvasRect.width;
+            const sy = canvasRect.top + (-tourCornerVec.y * 0.5 + 0.5) * canvasRect.height;
+            minX = Math.min(minX, sx);
+            maxX = Math.max(maxX, sx);
+            minY = Math.min(minY, sy);
+            maxY = Math.max(maxY, sy);
+          }
+        }
+      }
+
+      if (!hasInFrustum) return null;
+      const clampedLeft = Math.max(canvasRect.left + 4, minX - padPx);
+      const clampedTop = Math.max(canvasRect.top + 4, minY - padPx);
+      const clampedRight = Math.min(canvasRect.right - 4, maxX + padPx);
+      const clampedBottom = Math.min(canvasRect.bottom - 4, maxY + padPx);
+      const width = clampedRight - clampedLeft;
+      const height = clampedBottom - clampedTop;
+      if (width < 14 || height < 14) return null;
+
+      return {
+        left: Math.round(clampedLeft),
+        top: Math.round(clampedTop),
+        width: Math.round(width),
+        height: Math.round(height),
+      };
+    };
+
+    const rectChanged = (a: TourRect | null, b: TourRect | null): boolean => {
+      if (a === b) return false;
+      if (!a || !b) return true;
+      return (
+        Math.abs(a.left - b.left) >= 2 ||
+        Math.abs(a.top - b.top) >= 2 ||
+        Math.abs(a.width - b.width) >= 2 ||
+        Math.abs(a.height - b.height) >= 2
+      );
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
+      if (tourPausedRef.current) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (activePointerId !== null) {
         // Multi-touch gesture (e.g. pinch-zoom): cancel tap tracking so releasing doesn't trigger a floor tap
@@ -923,6 +1018,10 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const handlePointerUp = (e: PointerEvent) => {
+      if (tourPausedRef.current) {
+        activePointerId = null;
+        return;
+      }
       if (activePointerId === null || e.pointerId !== activePointerId) return;
       activePointerId = null;
       const tapSlop = e.pointerType === 'touch' ? 12 : 8;
@@ -1254,6 +1353,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const handleDblClick = () => {
+      if (tourPausedRef.current) return;
       triggerCameraReset();
     };
 
@@ -1618,9 +1718,58 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         }
       }
 
+      controls.enabled = !tourPausedRef.current;
       effects.update(dt);
       controls.update();
       renderer.render(scene, camera);
+
+      if (tourTargetsActiveRef.current) {
+        hadTourTargetsActive = true;
+        let tourActor: HumanActor | null = null;
+        for (const actor of humanActors.values()) {
+          if (
+            actor.active &&
+            actor.rig.rootGroup.visible &&
+            !actor.isClaimedByMe &&
+            actor.memberId !== claimedMemberIdRef.current
+          ) {
+            tourActor = actor;
+            break;
+          }
+        }
+        if (!tourActor) {
+          for (const actor of humanActors.values()) {
+            if (actor.active && actor.rig.rootGroup.visible) {
+              tourActor = actor;
+              break;
+            }
+          }
+        }
+        const nextCharRect = tourActor ? projectTourBox(tourActor.rig.hitBox, 10) : null;
+        const nextPhoneRect = room.phoneHitBox
+          ? projectTourBox(room.phoneHitBox, 10)
+          : null;
+
+        if (
+          rectChanged(nextCharRect, lastEmittedTourCharacter) ||
+          rectChanged(nextPhoneRect, lastEmittedTourTelephone)
+        ) {
+          lastEmittedTourCharacter = nextCharRect;
+          lastEmittedTourTelephone = nextPhoneRect;
+          onTourTargetsChangeRef.current?.({
+            character: nextCharRect,
+            telephone: nextPhoneRect,
+          });
+        }
+      } else if (hadTourTargetsActive) {
+        hadTourTargetsActive = false;
+        lastEmittedTourCharacter = null;
+        lastEmittedTourTelephone = null;
+        onTourTargetsChangeRef.current?.({
+          character: null,
+          telephone: null,
+        });
+      }
 
       const bubbleMap = bubbleElementsRefRef.current?.current;
       if (bubbleMap && bubbleMap.size > 0) {
