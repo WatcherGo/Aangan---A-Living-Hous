@@ -117,8 +117,8 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     if (!voiceEnabled || item.canEditVoice === false) return;
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMessage('Audio clip must be 5 MB or smaller.');
+    if (file.size > 4 * 1024 * 1024) {
+      setErrorMessage('Audio clip must be 4 MB or smaller.');
       return;
     }
 

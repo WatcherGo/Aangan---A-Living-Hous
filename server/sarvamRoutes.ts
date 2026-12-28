@@ -139,6 +139,73 @@ async function parseSarvamError(res: globalThis.Response): Promise<string> {
   }
 }
 
+async function readSarvamJson<T>(res: globalThis.Response, label: string): Promise<T> {
+  const text = await res.text();
+  if (!text.trim()) {
+    const err = new Error(`${label} returned an empty response.`) as Error & { statusCode?: number };
+    err.statusCode = 502;
+    throw err;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const err = new Error(
+      `${label} returned an unexpected non-JSON response (HTTP ${res.status}).`,
+    ) as Error & { statusCode?: number };
+    err.statusCode = 502;
+    throw err;
+  }
+}
+
+const AUDIO_EXT_MIME_MAP: Record<string, string> = {
+  wav: 'audio/wav',
+  mp3: 'audio/mpeg',
+  mpeg: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  opus: 'audio/opus',
+  flac: 'audio/flac',
+  webm: 'audio/webm',
+};
+
+function resolveAudioMimeAndExt(
+  audioFile: Express.Multer.File,
+): { mime: string; extension: string } | null {
+  let mime = (audioFile.mimetype || '').split(';')[0].trim().toLowerCase();
+  const nameExtMatch = (audioFile.originalname || '').toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+  const nameExt = nameExtMatch?.[1] ?? '';
+
+  if ((!mime || mime === 'application/octet-stream') && nameExt && AUDIO_EXT_MIME_MAP[nameExt]) {
+    mime = AUDIO_EXT_MIME_MAP[nameExt];
+  }
+  if (!mime) {
+    mime = 'audio/webm';
+  }
+  if (!mime.startsWith('audio/') && mime !== 'video/webm') {
+    return null;
+  }
+
+  const extension = mime.includes('wav')
+    ? 'wav'
+    : mime.includes('mpeg') || mime.includes('mp3')
+      ? 'mp3'
+      : mime.includes('mp4') || mime.includes('m4a')
+        ? 'm4a'
+        : mime.includes('aac')
+          ? 'aac'
+          : mime.includes('flac')
+            ? 'flac'
+            : mime.includes('opus')
+              ? 'opus'
+              : mime.includes('ogg')
+                ? 'ogg'
+                : 'webm';
+
+  return { mime, extension };
+}
+
 async function consumeDemoQuotaOrRespond(
   res: Response,
   units: 1 | 2,
@@ -238,11 +305,11 @@ export function createSarvamRouter() {
       });
 
       if (translateRes.ok) {
-        const translateJson = (await translateRes.json()) as {
+        const translateJson = await readSarvamJson<{
           request_id?: string;
           translated_text?: string;
           source_language_code?: string;
-        };
+        }>(translateRes, 'Sarvam translate');
         if (translateJson.translated_text?.trim()) {
           translatedText = translateJson.translated_text.trim();
         }
@@ -286,10 +353,10 @@ export function createSarvamRouter() {
         return;
       }
 
-      const ttsJson = (await ttsRes.json()) as {
+      const ttsJson = await readSarvamJson<{
         request_id?: string;
         audios?: string[];
-      };
+      }>(ttsRes, 'Sarvam text-to-speech');
 
       const audioBase64 =
         Array.isArray(ttsJson.audios) && typeof ttsJson.audios[0] === 'string'
@@ -340,8 +407,8 @@ export function createSarvamRouter() {
           return;
         }
 
-        const mime = (audioFile.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
-        if (!mime.startsWith('audio/') && mime !== 'video/webm') {
+        const resolvedAudio = resolveAudioMimeAndExt(audioFile);
+        if (!resolvedAudio) {
           res.status(400).json({ error: 'Unsupported audio format.' });
           return;
         }
@@ -350,15 +417,7 @@ export function createSarvamRouter() {
           return;
         }
 
-        const extension = mime.includes('wav')
-          ? 'wav'
-          : mime.includes('mpeg') || mime.includes('mp3')
-            ? 'mp3'
-            : mime.includes('mp4') || mime.includes('m4a')
-              ? 'm4a'
-              : mime.includes('ogg')
-                ? 'ogg'
-                : 'webm';
+        const { mime, extension } = resolvedAudio;
 
         const formData = new FormData();
         const blob = new Blob([new Uint8Array(audioFile.buffer)], { type: mime });
@@ -381,11 +440,11 @@ export function createSarvamRouter() {
           return;
         }
 
-        const sttJson = (await sttRes.json()) as {
+        const sttJson = await readSarvamJson<{
           request_id?: string;
           transcript?: string;
           language_code?: string;
-        };
+        }>(sttRes, 'Sarvam speech-to-text');
 
         const transcript = sttJson.transcript?.trim() || '';
         if (!transcript) {
@@ -436,8 +495,8 @@ export function createSarvamRouter() {
           return;
         }
 
-        const mime = (audioFile.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
-        if (!mime.startsWith('audio/') && mime !== 'video/webm') {
+        const resolvedAudio = resolveAudioMimeAndExt(audioFile);
+        if (!resolvedAudio) {
           res.status(400).json({ error: 'Unsupported audio format.' });
           return;
         }
@@ -446,15 +505,7 @@ export function createSarvamRouter() {
           return;
         }
 
-        const extension = mime.includes('wav')
-          ? 'wav'
-          : mime.includes('mpeg') || mime.includes('mp3')
-            ? 'mp3'
-            : mime.includes('mp4') || mime.includes('m4a')
-              ? 'm4a'
-              : mime.includes('ogg')
-                ? 'ogg'
-                : 'webm';
+        const { mime, extension } = resolvedAudio;
 
         const names: string[] = [];
         if (typeof req.body?.vocabulary === 'string' && req.body.vocabulary.trim()) {
@@ -506,12 +557,12 @@ export function createSarvamRouter() {
           return;
         }
 
-        const dictateJson = (await dictateRes.json()) as {
+        const dictateJson = await readSarvamJson<{
           request_id?: string;
           text?: string;
           transcript?: string;
           language_code?: string | null;
-        };
+        }>(dictateRes, 'Sarvam dictate');
 
         const cleanedText = (dictateJson.text || dictateJson.transcript || '').trim();
         if (!cleanedText) {
@@ -841,7 +892,7 @@ export function createSarvamRouter() {
         return;
       }
 
-      const chatJson = (await chatRes.json()) as {
+      const chatJson = await readSarvamJson<{
         choices?: Array<{
           message?: {
             content?: string | null;
@@ -853,7 +904,7 @@ export function createSarvamRouter() {
             }>;
           };
         }>;
-      };
+      }>(chatRes, 'Sarvam chat');
 
       const toolCall = chatJson.choices?.[0]?.message?.tool_calls?.[0]?.function;
       const toolName = toolCall?.name?.trim();

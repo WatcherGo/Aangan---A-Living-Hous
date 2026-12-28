@@ -101,6 +101,27 @@ export type AskAanganAction =
       reply: string;
     };
 
+async function readJsonSafely<T>(response: Response, fallbackError: string): Promise<T> {
+  const rawText = await response.text();
+  if (!rawText.trim()) {
+    throw new Error(fallbackError);
+  }
+  try {
+    return JSON.parse(rawText) as T;
+  } catch {
+    if (response.status === 413) {
+      throw new Error('Audio clip is too large to upload. Please choose a clip under 4 MB.');
+    }
+    const trimmed = rawText.trimStart().toLowerCase();
+    if (trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')) {
+      throw new Error(
+        'Voice service returned an HTML page instead of JSON. Please make sure the API server is running and try again.',
+      );
+    }
+    throw new Error(fallbackError);
+  }
+}
+
 export async function translateAndSpeakMessage(params: {
   text: string;
   targetLanguageCode: SarvamLanguageCode;
@@ -112,9 +133,9 @@ export async function translateAndSpeakMessage(params: {
     body: JSON.stringify(params),
   });
 
-  const payload = (await response.json()) as Partial<TranslateAndSpeakResult> & {
-    error?: string;
-  };
+  const payload = await readJsonSafely<
+    Partial<TranslateAndSpeakResult> & { error?: string }
+  >(response, 'Could not translate and synthesize voice with Sarvam AI.');
 
   if (!response.ok || !payload.translatedText || !payload.audioBase64) {
     throw new Error(
@@ -132,16 +153,27 @@ export async function translateAndSpeakMessage(params: {
 }
 
 function getAudioFilename(audioBlob: Blob): string {
-  const ext = audioBlob.type.includes('wav')
-    ? 'wav'
-    : audioBlob.type.includes('mpeg') || audioBlob.type.includes('mp3')
-      ? 'mp3'
-      : audioBlob.type.includes('mp4') || audioBlob.type.includes('m4a')
-        ? 'm4a'
-        : audioBlob.type.includes('ogg')
-          ? 'ogg'
-          : 'webm';
-  return `voice-note.${ext}`;
+  const mime = (audioBlob.type || '').toLowerCase();
+  if (mime.includes('wav')) return 'voice-note.wav';
+  if (mime.includes('mpeg') || mime.includes('mp3')) return 'voice-note.mp3';
+  if (mime.includes('mp4') || mime.includes('m4a')) return 'voice-note.m4a';
+  if (mime.includes('aac')) return 'voice-note.aac';
+  if (mime.includes('ogg')) return 'voice-note.ogg';
+  if (mime.includes('opus')) return 'voice-note.opus';
+  if (mime.includes('flac')) return 'voice-note.flac';
+  if (mime.includes('webm')) return 'voice-note.webm';
+
+  if (typeof File !== 'undefined' && audioBlob instanceof File && audioBlob.name) {
+    const match = audioBlob.name.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+    const ext = match?.[1];
+    if (
+      ext &&
+      ['wav', 'mp3', 'm4a', 'mp4', 'aac', 'ogg', 'opus', 'flac', 'webm'].includes(ext)
+    ) {
+      return `voice-note.${ext}`;
+    }
+  }
+  return 'voice-note.webm';
 }
 
 export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAudioResult> {
@@ -154,9 +186,9 @@ export async function transcribeAudioClip(audioBlob: Blob): Promise<TranscribeAu
     body: formData,
   });
 
-  const payload = (await response.json()) as Partial<TranscribeAudioResult> & {
-    error?: string;
-  };
+  const payload = await readJsonSafely<
+    Partial<TranscribeAudioResult> & { error?: string }
+  >(response, 'Could not transcribe audio clip with Sarvam Saaras.');
 
   if (!response.ok || !payload.transcript) {
     throw new Error(payload.error || 'Could not transcribe audio clip with Sarvam Saaras.');
@@ -196,9 +228,9 @@ export async function dictateAudioClip(
     body: formData,
   });
 
-  const payload = (await response.json()) as Partial<DictateAudioResult> & {
-    error?: string;
-  };
+  const payload = await readJsonSafely<
+    Partial<DictateAudioResult> & { error?: string }
+  >(response, 'Could not transcribe speech with Sarvam Dictate.');
 
   if (!response.ok || !payload.text) {
     throw new Error(payload.error || 'Could not transcribe speech with Sarvam Dictate.');
@@ -254,9 +286,9 @@ export async function askAanganPlan(
     }),
   });
 
-  const payload = (await response.json()) as Partial<AskAanganAction> & {
-    error?: string;
-  };
+  const payload = await readJsonSafely<
+    Partial<AskAanganAction> & { error?: string }
+  >(response, 'Could not process Talk request.');
 
   if (!response.ok || !payload.action) {
     throw new Error(payload.error || 'Could not process Talk request.');

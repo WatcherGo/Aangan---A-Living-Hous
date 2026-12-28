@@ -1285,6 +1285,26 @@ function PixelStatusScreen({ label }: { label: string }) {
 const MAX_CHAT_AUDIO_BYTES = 5 * 1024 * 1024;
 const MAX_MEMORY_IMAGE_BYTES = 2 * 1024 * 1024;
 
+async function parseUploadStorageResponse(
+  uploadRes: Response,
+  fallbackError: string,
+): Promise<Id<'_storage'>> {
+  const rawText = await uploadRes.text();
+  if (!uploadRes.ok) {
+    throw new Error(fallbackError);
+  }
+  let parsed: { storageId?: Id<'_storage'> } | null = null;
+  try {
+    parsed = rawText.trim() ? (JSON.parse(rawText) as { storageId?: Id<'_storage'> }) : null;
+  } catch {
+    throw new Error(fallbackError);
+  }
+  if (!parsed?.storageId) {
+    throw new Error(fallbackError);
+  }
+  return parsed.storageId;
+}
+
 function base64ToWavBlob(audioBase64: string): Blob {
   const binary = window.atob(audioBase64);
   const bytes = new Uint8Array(binary.length);
@@ -1591,15 +1611,10 @@ function AccountWorkspace({
           headers: { 'Content-Type': 'audio/wav' },
           body: audioBlob,
         });
-        if (!uploadRes.ok) {
-          throw new Error('Could not upload voice audio to Convex storage.');
-        }
-        const uploadJson = (await uploadRes.json()) as {
-          storageId?: Id<'_storage'>;
-        };
-        if (!uploadJson.storageId) {
-          throw new Error('Audio upload did not return a storage ID.');
-        }
+        const storageId = await parseUploadStorageResponse(
+          uploadRes,
+          'Could not upload voice audio to Convex storage.',
+        );
 
         await sendChatMessage({
           threadId: input.threadId,
@@ -1608,7 +1623,7 @@ function AccountWorkspace({
           translatedText: input.translatedText,
           targetLanguageCode: input.targetLanguageCode,
           speaker: input.speaker,
-          audioStorageId: uploadJson.storageId,
+          audioStorageId: storageId,
         });
       },
     }),
@@ -1695,21 +1710,16 @@ function AccountWorkspace({
           headers: { 'Content-Type': blob.type || 'image/png' },
           body: blob,
         });
-        if (!uploadRes.ok) {
-          throw new Error('Could not upload memory photo to storage.');
-        }
-        const uploadJson = (await uploadRes.json()) as {
-          storageId?: Id<'_storage'>;
-        };
-        if (!uploadJson.storageId) {
-          throw new Error('Memory photo upload did not return a storage ID.');
-        }
+        const imageStorageId = await parseUploadStorageResponse(
+          uploadRes,
+          'Could not upload memory photo to storage.',
+        );
         const memoryId = await saveMemoryMutation({
           kind: input.kind,
           roomId: input.roomId,
           slotId: input.slotId,
           title: input.title,
-          imageStorageId: uploadJson.storageId,
+          imageStorageId,
         });
         return memoryId;
       },
@@ -1723,18 +1733,13 @@ function AccountWorkspace({
           headers: { 'Content-Type': input.audioBlob.type || 'audio/webm' },
           body: input.audioBlob,
         });
-        if (!uploadRes.ok) {
-          throw new Error('Could not upload voice clip to storage.');
-        }
-        const uploadJson = (await uploadRes.json()) as {
-          storageId?: Id<'_storage'>;
-        };
-        if (!uploadJson.storageId) {
-          throw new Error('Voice clip upload did not return a storage ID.');
-        }
+        const audioStorageId = await parseUploadStorageResponse(
+          uploadRes,
+          'Could not upload voice clip to storage.',
+        );
         await setMemoryVoiceNoteMutation({
           memoryId: input.memoryId as Id<'memories'>,
-          audioStorageId: uploadJson.storageId,
+          audioStorageId,
           transcript: input.transcript,
           languageCode: input.languageCode,
         });
@@ -1835,15 +1840,10 @@ function AccountWorkspace({
           headers: { 'Content-Type': 'audio/wav' },
           body: audioBlob,
         });
-        if (!uploadRes.ok) {
-          throw new Error('Could not upload reminder audio to storage.');
-        }
-        const uploadJson = (await uploadRes.json()) as {
-          storageId?: Id<'_storage'>;
-        };
-        if (!uploadJson.storageId) {
-          throw new Error('Audio upload did not return a storage ID.');
-        }
+        const audioStorageId = await parseUploadStorageResponse(
+          uploadRes,
+          'Could not upload reminder audio to storage.',
+        );
         await createReminderMutation({
           threadId: input.threadId,
           recipientLabel: input.recipientLabel,
@@ -1852,7 +1852,7 @@ function AccountWorkspace({
           targetLanguageCode: result.targetLanguageCode,
           speaker: input.speaker,
           remindAt: input.remindAt,
-          audioStorageId: uploadJson.storageId,
+          audioStorageId,
         });
       }}
       onCancelReminder={async (reminderId) => {
