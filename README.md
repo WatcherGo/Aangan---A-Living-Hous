@@ -3,7 +3,16 @@
 **Sarvam Year-End Hackathon · Track: Call Family More**
 
 - **Live App:** https://aangan-pied.vercel.app
-- **Demo Video:** *Coming soon — replace this line with your video link before final submission.*
+- **Demo Video (YouTube):** https://youtu.be/AJj0tFevBBk
+- **Demo Video (Local MP4, 7.6 MB):** [./public/assets/aistudio/aangan-video-v2_027dc026.mp4](./public/assets/aistudio/aangan-video-v2_027dc026.mp4)
+
+<video src="./public/assets/aistudio/aangan-video-v2_027dc026.mp4" controls width="100%">
+  Your viewer does not support inline video playback. Watch on YouTube: https://youtu.be/AJj0tFevBBk
+</video>
+
+[![Watch the Aangan Demo Video on YouTube](https://img.youtube.com/vi/AJj0tFevBBk/maxresdefault.jpg)](https://youtu.be/AJj0tFevBBk)
+
+*Watch the embedded MP4 above, or click the thumbnail to watch on YouTube.*
 
 ---
 
