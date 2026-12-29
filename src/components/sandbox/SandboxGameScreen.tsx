@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MapPin } from 'lucide-react';
 import {
   cycleValue,
   DEFAULT_CUSTOMIZATION,
@@ -1389,15 +1390,18 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         </header>
 
         {canGoHere || (zoomFocusLabel && !pendingItemName && !avatarPanelOpen) ? (
-          <div className="absolute top-[calc(max(8px,env(safe-area-inset-top))+38px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-2 sm:right-3 z-20 flex flex-col items-end gap-1">
+          <div className="absolute top-[calc(max(8px,env(safe-area-inset-top))+50px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+58px)] right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5">
             {canGoHere ? (
               <button
                 type="button"
                 disabled={movingHere}
                 onClick={handleGoHere}
-                className="pixel-btn-primary min-h-[30px] sm:min-h-[36px] px-2 sm:px-3 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18]"
+                title="Bring your character into this room"
+                aria-label="Move your character into this room"
+                className="pixel-btn-primary min-h-[34px] sm:min-h-[38px] px-2.5 sm:px-3 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18] flex items-center gap-1.5 whitespace-nowrap"
               >
-                {movingHere ? 'MOVING...' : 'GO HERE'}
+                <MapPin className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} aria-hidden="true" />
+                <span>{movingHere ? 'MOVING...' : 'MOVE ME HERE'}</span>
               </button>
             ) : null}
             {zoomFocusLabel && !pendingItemName && !avatarPanelOpen ? (
