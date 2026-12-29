@@ -1175,14 +1175,14 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               }
               aria-pressed={radioPlaying}
               style={{ visibility: 'hidden' }}
-              className={`absolute top-0 left-0 z-20 flex items-center gap-1 border-2 border-[#1d1b18] px-1.5 py-1 shadow-[2px_2px_0_#1d1b18] cursor-pointer select-none ${
+              className={`absolute top-0 left-0 z-20 flex items-center gap-0.5 border border-[#1d1b18] px-1 py-[2px] shadow-[1px_1px_0_#1d1b18] cursor-pointer select-none ${
                 radioPlaying
                   ? 'bg-[#2a6f7f] text-[#f6f2e8] animate-pulse'
-                  : 'bg-[#e8f3f5] text-[#1d4f5b] hover:bg-[#d7ebef]'
+                  : 'bg-[#e8f3f5]/95 text-[#1d4f5b] hover:bg-[#d7ebef]'
               }`}
             >
-              <PixelRadioIcon className="w-3 h-3 shrink-0" />
-              <span className="font-pixel-display text-[6px] leading-none uppercase">
+              <PixelRadioIcon className="w-2.5 h-2.5 shrink-0" />
+              <span className="font-pixel-display text-[5px] leading-none uppercase">
                 {radioPlaying ? t('radio.onAir') : t('radio.label')}
               </span>
             </button>
@@ -1193,15 +1193,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="absolute top-[calc(max(8px,env(safe-area-inset-top))+44px)] left-1/2 -translate-x-1/2 z-30 flex items-center bg-[#2a6f7f] text-[#f6f2e8] border-2 border-[#1d1b18] max-w-[calc(100%-16px)] shadow-[2px_2px_0_#1d1b18]"
+            className="absolute top-[calc(max(8px,env(safe-area-inset-top))+44px)] left-1/2 -translate-x-1/2 z-30 flex items-center bg-[#2a6f7f] text-[#f6f2e8] border border-[#1d1b18] max-w-[calc(100%-16px)] shadow-[1px_1px_0_#1d1b18]"
           >
-            <div className="flex items-center gap-1.5 px-2 py-1 min-w-0">
-              <PixelRadioIcon className="w-3 h-3 shrink-0" />
-              <span className="font-pixel-display text-[6px] sm:text-[7px] uppercase truncate">
+            <div className="flex items-center gap-1 px-1.5 py-0.5 min-w-0">
+              <PixelRadioIcon className="w-2.5 h-2.5 shrink-0" />
+              <span className="font-pixel-display text-[5.5px] sm:text-[6px] uppercase truncate">
                 {t('radio.speaking', { name: radioSpeakerName })}
               </span>
               {radioTrackPos && radioTrackPos.total > 1 ? (
-                <span className="font-pixel-display text-[6px] text-[#cfe7ec] shrink-0 tabular-nums">
+                <span className="font-pixel-display text-[5px] text-[#cfe7ec] shrink-0 tabular-nums">
                   {radioTrackPos.index}/{radioTrackPos.total}
                 </span>
               ) : null}
@@ -1210,7 +1210,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               <button
                 type="button"
                 onClick={handleSkipRadioNext}
-                className="border-l-2 border-[#1d1b18] px-2 py-1 font-pixel-display text-[7px] uppercase text-[#f6f2e8] hover:bg-[#225b68] cursor-pointer shrink-0"
+                className="border-l border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[5.5px] uppercase text-[#f6f2e8] hover:bg-[#225b68] cursor-pointer shrink-0"
               >
                 {t('radio.next')}
               </button>
@@ -1218,7 +1218,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             <button
               type="button"
               onClick={stopRadio}
-              className="border-l-2 border-[#1d1b18] px-2 py-1 font-pixel-display text-[7px] uppercase bg-[#f6f2e8] text-[#b93524] hover:bg-[#eae4d3] cursor-pointer shrink-0"
+              className="border-l border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[5.5px] uppercase bg-[#f6f2e8] text-[#b93524] hover:bg-[#eae4d3] cursor-pointer shrink-0"
             >
               {t('phone.stop')}
             </button>

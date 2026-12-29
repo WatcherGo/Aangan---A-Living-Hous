@@ -188,42 +188,183 @@ export function playTelephoneRing(onDone?: () => void): () => void {
   return () => cleanup(false);
 }
 
+export interface MelodyStep {
+  note: string | null; // e.g. 'C5', or null for rest
+  dur: number; // duration in beats
+}
+
+export interface ChordBar {
+  beats: number;
+  bass: string;
+  chord: readonly string[];
+}
+
 export interface DemoRadioStation {
   id: string;
   label: string;
-  tempoMs: number;
-  notes: readonly number[];
-  bass: readonly number[];
+  bpm: number;
+  leadType: 'plucked' | 'flute' | 'epiano';
+  melody: readonly MelodyStep[];
+  chords: readonly ChordBar[];
 }
 
-// Gentle warm melodies reminiscent of an old tabletop home radio (Hz)
+const NOTE_OFFSETS: Record<string, number> = {
+  C: 0,
+  'C#': 1,
+  Db: 1,
+  D: 2,
+  'D#': 3,
+  Eb: 3,
+  E: 4,
+  F: 5,
+  'F#': 6,
+  Gb: 6,
+  G: 7,
+  'G#': 8,
+  Ab: 8,
+  A: 9,
+  'A#': 10,
+  Bb: 10,
+  B: 11,
+};
+
+function noteToHz(note: string): number {
+  const match = /^([A-G][#b]?)(-?\d)$/.exec(note);
+  if (!match) return 440;
+  const semitone = NOTE_OFFSETS[match[1]] ?? 0;
+  const octave = Number(match[2]);
+  const midi = (octave + 1) * 12 + semitone;
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+// Three original multi-voice melodies with chords, bass, varied rhythm, and rests
 export const DEMO_RADIO_STATIONS: readonly DemoRadioStation[] = [
   {
-    id: 'morning-tune',
-    label: 'MORNING TUNE',
-    tempoMs: 560,
-    notes: [261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66, 329.63, 392.0, 523.25, 440.0, 392.0, 329.63, 293.66, 261.63],
-    bass: [130.81, 130.81, 164.81, 164.81, 174.61, 174.61, 196.0, 196.0],
+    id: 'morning-chai',
+    label: 'MORNING CHAI',
+    bpm: 96,
+    leadType: 'plucked',
+    // 8 bars of 4 beats = 32 beats (bright sunlit C major folk melody)
+    chords: [
+      { beats: 4, bass: 'C3', chord: ['E3', 'G3', 'B3', 'D4'] },
+      { beats: 4, bass: 'A2', chord: ['E3', 'A3', 'C4', 'G4'] },
+      { beats: 4, bass: 'F2', chord: ['F3', 'A3', 'C4', 'E4'] },
+      { beats: 4, bass: 'G2', chord: ['F3', 'G3', 'B3', 'D4'] },
+      { beats: 4, bass: 'C3', chord: ['E3', 'G3', 'C4', 'D4'] },
+      { beats: 4, bass: 'A2', chord: ['E3', 'G3', 'C4', 'E4'] },
+      { beats: 4, bass: 'D3', chord: ['F3', 'A3', 'C4', 'F4'] },
+      { beats: 4, bass: 'G2', chord: ['F3', 'G3', 'B3', 'D4'] },
+    ],
+    melody: [
+      // Bar 1
+      { note: 'E4', dur: 0.5 }, { note: 'G4', dur: 0.5 }, { note: 'A4', dur: 1 },
+      { note: 'G4', dur: 0.5 }, { note: 'E4', dur: 0.5 }, { note: 'D4', dur: 1 },
+      // Bar 2
+      { note: 'C4', dur: 1 }, { note: 'E4', dur: 0.5 }, { note: 'G4', dur: 0.5 },
+      { note: 'A4', dur: 1.5 }, { note: null, dur: 0.5 },
+      // Bar 3
+      { note: 'C5', dur: 1 }, { note: 'B4', dur: 0.5 }, { note: 'A4', dur: 0.5 },
+      { note: 'G4', dur: 0.5 }, { note: 'A4', dur: 0.5 }, { note: 'C5', dur: 1 },
+      // Bar 4
+      { note: 'D5', dur: 1 }, { note: 'B4', dur: 1 }, { note: 'G4', dur: 1.5 }, { note: null, dur: 0.5 },
+      // Bar 5
+      { note: 'E5', dur: 0.75 }, { note: 'D5', dur: 0.25 }, { note: 'C5', dur: 1 },
+      { note: 'A4', dur: 0.5 }, { note: 'G4', dur: 0.5 }, { note: 'E4', dur: 1 },
+      // Bar 6
+      { note: 'G4', dur: 0.5 }, { note: 'A4', dur: 0.5 }, { note: 'C5', dur: 1 },
+      { note: 'E5', dur: 1 }, { note: 'C5', dur: 0.5 }, { note: 'A4', dur: 0.5 },
+      // Bar 7
+      { note: 'F4', dur: 0.5 }, { note: 'A4', dur: 0.5 }, { note: 'C5', dur: 1 },
+      { note: 'B4', dur: 0.5 }, { note: 'A4', dur: 0.5 }, { note: 'G4', dur: 1 },
+      // Bar 8
+      { note: 'A4', dur: 0.75 }, { note: 'G4', dur: 0.25 }, { note: 'D4', dur: 1 },
+      { note: 'C4', dur: 1.5 }, { note: null, dur: 0.5 },
+    ],
   },
   {
-    id: 'chai-evening',
-    label: 'CHAI EVENING',
-    tempoMs: 640,
-    notes: [293.66, 329.63, 392.0, 440.0, 392.0, 349.23, 329.63, 293.66, 261.63, 293.66, 349.23, 392.0, 440.0, 392.0, 329.63, 293.66],
-    bass: [146.83, 146.83, 174.61, 174.61, 130.81, 130.81, 146.83, 146.83],
+    id: 'evening-aangan',
+    label: 'EVENING AANGAN',
+    bpm: 84,
+    leadType: 'flute',
+    // 8 bars of 3 beats = 24 beats (gentle nostalgic F major waltz)
+    chords: [
+      { beats: 3, bass: 'F2', chord: ['A3', 'C4', 'E4'] },
+      { beats: 3, bass: 'D2', chord: ['F3', 'A3', 'C4'] },
+      { beats: 3, bass: 'Bb2', chord: ['D3', 'F3', 'A3'] },
+      { beats: 3, bass: 'C3', chord: ['E3', 'G3', 'Bb3'] },
+      { beats: 3, bass: 'F2', chord: ['A3', 'C4', 'E4'] },
+      { beats: 3, bass: 'A2', chord: ['G3', 'C4', 'E4'] },
+      { beats: 3, bass: 'Bb2', chord: ['D3', 'F3', 'A3'] },
+      { beats: 3, bass: 'C3', chord: ['E3', 'G3', 'Bb3'] },
+    ],
+    melody: [
+      // Bar 1
+      { note: 'C5', dur: 1.5 }, { note: 'A4', dur: 0.5 }, { note: 'F4', dur: 1 },
+      // Bar 2
+      { note: 'A4', dur: 1 }, { note: 'G4', dur: 1 }, { note: 'F4', dur: 1 },
+      // Bar 3
+      { note: 'D5', dur: 1.5 }, { note: 'C5', dur: 0.5 }, { note: 'Bb4', dur: 1 },
+      // Bar 4
+      { note: 'A4', dur: 1 }, { note: 'G4', dur: 1.5 }, { note: null, dur: 0.5 },
+      // Bar 5
+      { note: 'A4', dur: 0.5 }, { note: 'C5', dur: 0.5 }, { note: 'F5', dur: 1 },
+      { note: 'E5', dur: 0.5 }, { note: 'D5', dur: 0.5 },
+      // Bar 6
+      { note: 'C5', dur: 1.5 }, { note: 'A4', dur: 0.5 }, { note: 'G4', dur: 1 },
+      // Bar 7
+      { note: 'Bb4', dur: 1 }, { note: 'A4', dur: 0.5 }, { note: 'G4', dur: 0.5 },
+      { note: 'F4', dur: 1 },
+      // Bar 8
+      { note: 'G4', dur: 1 }, { note: 'F4', dur: 1.5 }, { note: null, dur: 0.5 },
+    ],
   },
   {
-    id: 'courtyard-breeze',
-    label: 'COURTYARD BREEZE',
-    tempoMs: 700,
-    notes: [329.63, 392.0, 440.0, 493.88, 440.0, 392.0, 329.63, 293.66, 329.63, 392.0, 493.88, 523.25, 493.88, 440.0, 392.0, 329.63],
-    bass: [164.81, 164.81, 196.0, 196.0, 130.81, 130.81, 164.81, 164.81],
+    id: 'monsoon-breeze',
+    label: 'MONSOON BREEZE',
+    bpm: 76,
+    leadType: 'epiano',
+    // 8 bars of 4 beats = 32 beats (calm twilight G major ballad)
+    chords: [
+      { beats: 4, bass: 'G2', chord: ['B3', 'D4', 'F#4'] },
+      { beats: 4, bass: 'E2', chord: ['G3', 'B3', 'D4'] },
+      { beats: 4, bass: 'C3', chord: ['E3', 'G3', 'B3'] },
+      { beats: 4, bass: 'D3', chord: ['G3', 'A3', 'D4'] },
+      { beats: 4, bass: 'G2', chord: ['B3', 'D4', 'F#4'] },
+      { beats: 4, bass: 'B2', chord: ['D3', 'F#3', 'A3'] },
+      { beats: 4, bass: 'C3', chord: ['E3', 'G3', 'B3'] },
+      { beats: 4, bass: 'D3', chord: ['F#3', 'A3', 'C4'] },
+    ],
+    melody: [
+      // Bar 1
+      { note: 'B4', dur: 1 }, { note: 'D5', dur: 0.5 }, { note: 'F#5', dur: 1.5 },
+      { note: 'E5', dur: 1 },
+      // Bar 2
+      { note: 'D5', dur: 1.5 }, { note: 'B4', dur: 0.5 }, { note: 'G4', dur: 1.5 },
+      { note: null, dur: 0.5 },
+      // Bar 3
+      { note: 'E4', dur: 0.5 }, { note: 'G4', dur: 0.5 }, { note: 'B4', dur: 1 },
+      { note: 'A4', dur: 1 }, { note: 'G4', dur: 1 },
+      // Bar 4
+      { note: 'A4', dur: 2.5 }, { note: 'B4', dur: 0.5 }, { note: 'A4', dur: 1 },
+      // Bar 5
+      { note: 'D5', dur: 1 }, { note: 'E5', dur: 0.5 }, { note: 'F#5', dur: 1 },
+      { note: 'G5', dur: 1.5 },
+      // Bar 6
+      { note: 'F#5', dur: 1 }, { note: 'D5', dur: 1 }, { note: 'B4', dur: 1.5 },
+      { note: null, dur: 0.5 },
+      // Bar 7
+      { note: 'C5', dur: 0.75 }, { note: 'B4', dur: 0.25 }, { note: 'A4', dur: 1 },
+      { note: 'G4', dur: 1 }, { note: 'E4', dur: 1 },
+      // Bar 8
+      { note: 'F#4', dur: 1 }, { note: 'A4', dur: 1 }, { note: 'G4', dur: 1.5 },
+      { note: null, dur: 0.5 },
+    ],
   },
 ];
 
 /**
- * Loops a soft, low-pass filtered tabletop radio tune via Web Audio API.
- * Uses the 'radio' channel externally (caller manages claimAudioChannel).
+ * Plays a full looping multi-voice melody with chords, bass, gentle vibrato,
+ * warm low-pass filtering, and soft echo delay via Web Audio API.
  */
 export function playDemoRadioStation(stationIndex: number): () => void {
   const AudioCtx =
@@ -237,14 +378,19 @@ export function playDemoRadioStation(stationIndex: number): () => void {
   }
 
   const station =
-    DEMO_RADIO_STATIONS[((stationIndex % DEMO_RADIO_STATIONS.length) + DEMO_RADIO_STATIONS.length) % DEMO_RADIO_STATIONS.length];
+    DEMO_RADIO_STATIONS[
+      ((stationIndex % DEMO_RADIO_STATIONS.length) + DEMO_RADIO_STATIONS.length) %
+        DEMO_RADIO_STATIONS.length
+    ];
+  const beatSec = 60 / station.bpm;
+  const totalBeats = station.chords.reduce((sum, bar) => sum + bar.beats, 0);
+  const loopDurSec = totalBeats * beatSec;
 
   let stopped = false;
   let timerId: number | null = null;
   let ctx: AudioContext | null = null;
-  let filter: BiquadFilterNode | null = null;
-  let master: GainNode | null = null;
-  let step = 0;
+  let masterFilter: BiquadFilterNode | null = null;
+  let nextLoopTime = 0;
 
   const stop = () => {
     if (stopped) return;
@@ -261,8 +407,140 @@ export function playDemoRadioStation(stationIndex: number): () => void {
       }
       ctx = null;
     }
-    filter = null;
-    master = null;
+    masterFilter = null;
+  };
+
+  const scheduleLeadNote = (
+    audioCtx: AudioContext,
+    dest: AudioNode,
+    freq: number,
+    startTime: number,
+    durSec: number,
+  ) => {
+    const outGain = audioCtx.createGain();
+    const peak = station.leadType === 'flute' ? 0.34 : 0.38;
+    const attack = station.leadType === 'flute' ? 0.08 : 0.025;
+    const release = Math.max(0.18, durSec * 1.15);
+
+    outGain.gain.setValueAtTime(0.0001, startTime);
+    outGain.gain.linearRampToValueAtTime(peak, startTime + attack);
+    outGain.gain.exponentialRampToValueAtTime(peak * 0.55, startTime + Math.min(durSec * 0.65, attack + 0.3));
+    outGain.gain.exponentialRampToValueAtTime(0.0001, startTime + release);
+
+    const oscA = audioCtx.createOscillator();
+    oscA.type = station.leadType === 'flute' ? 'sine' : 'triangle';
+    oscA.frequency.setValueAtTime(freq, startTime);
+
+    const oscB = audioCtx.createOscillator();
+    const subGain = audioCtx.createGain();
+    oscB.type = 'sine';
+    oscB.frequency.setValueAtTime(
+      station.leadType === 'epiano' ? freq * 2 : freq * 1.002,
+      startTime,
+    );
+    subGain.gain.setValueAtTime(station.leadType === 'epiano' ? 0.16 : 0.35, startTime);
+
+    // Subtle singing vibrato on longer held notes
+    let vibrato: OscillatorNode | null = null;
+    if (durSec >= beatSec * 0.9) {
+      vibrato = audioCtx.createOscillator();
+      const vibGain = audioCtx.createGain();
+      vibrato.frequency.setValueAtTime(station.leadType === 'flute' ? 5.2 : 4.4, startTime);
+      vibGain.gain.setValueAtTime(station.leadType === 'flute' ? freq * 0.006 : freq * 0.0025, startTime);
+      vibrato.connect(vibGain);
+      vibGain.connect(oscA.frequency);
+      vibrato.start(startTime + 0.08);
+      vibrato.stop(startTime + release + 0.05);
+    }
+
+    oscA.connect(outGain);
+    oscB.connect(subGain);
+    subGain.connect(outGain);
+    outGain.connect(dest);
+
+    oscA.start(startTime);
+    oscB.start(startTime);
+    oscA.stop(startTime + release + 0.06);
+    oscB.stop(startTime + release + 0.06);
+  };
+
+  const scheduleChordBar = (
+    audioCtx: AudioContext,
+    dest: AudioNode,
+    bar: ChordBar,
+    startTime: number,
+  ) => {
+    const barDur = bar.beats * beatSec;
+
+    // Warm strummed chord pad
+    bar.chord.forEach((n, idx) => {
+      const freq = noteToHz(n);
+      const t0 = startTime + idx * 0.045;
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.095, t0 + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.055, t0 + barDur * 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + barDur * 1.05);
+
+      const osc = audioCtx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + barDur * 1.08);
+    });
+
+    // Resonant warm bass on beat 1 (and gentle fifth/re-strike halfway through 4-beat bars)
+    const bassFreq = noteToHz(bar.bass);
+    const playBassHit = (t0: number, amp: number, dur: number) => {
+      const bg = audioCtx.createGain();
+      bg.gain.setValueAtTime(0.0001, t0);
+      bg.gain.linearRampToValueAtTime(amp, t0 + 0.05);
+      bg.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      const bOsc = audioCtx.createOscillator();
+      bOsc.type = 'sine';
+      bOsc.frequency.setValueAtTime(bassFreq, t0);
+      bOsc.connect(bg);
+      bg.connect(dest);
+      bOsc.start(t0);
+      bOsc.stop(t0 + dur + 0.05);
+    };
+
+    playBassHit(startTime, 0.28, barDur * 0.9);
+    if (bar.beats >= 4) {
+      playBassHit(startTime + 2 * beatSec, 0.16, beatSec * 1.7);
+    }
+  };
+
+  const scheduleLoop = () => {
+    if (stopped || !ctx || !masterFilter) return;
+
+    // Schedule chords & bass across the full phrase
+    let chordBeatCursor = 0;
+    for (const bar of station.chords) {
+      scheduleChordBar(ctx, masterFilter, bar, nextLoopTime + chordBeatCursor * beatSec);
+      chordBeatCursor += bar.beats;
+    }
+
+    // Schedule expressive lead melody across the full phrase
+    let melBeatCursor = 0;
+    for (const step of station.melody) {
+      if (step.note) {
+        scheduleLeadNote(
+          ctx,
+          masterFilter,
+          noteToHz(step.note),
+          nextLoopTime + melBeatCursor * beatSec,
+          step.dur * beatSec,
+        );
+      }
+      melBeatCursor += step.dur;
+    }
+
+    nextLoopTime += loopDurSec;
+    const waitMs = Math.max(200, (nextLoopTime - ctx.currentTime - 0.35) * 1000);
+    timerId = window.setTimeout(scheduleLoop, waitMs);
   };
 
   try {
@@ -271,58 +549,32 @@ export function playDemoRadioStation(stationIndex: number): () => void {
       void ctx.resume().catch(() => {});
     }
 
-    filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(1150, ctx.currentTime);
-    filter.Q.setValueAtTime(0.9, ctx.currentTime);
+    masterFilter = ctx.createBiquadFilter();
+    masterFilter.type = 'lowpass';
+    masterFilter.frequency.setValueAtTime(1850, ctx.currentTime);
+    masterFilter.Q.setValueAtTime(0.7, ctx.currentTime);
 
-    master = ctx.createGain();
-    master.gain.setValueAtTime(0.06, ctx.currentTime);
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.16, ctx.currentTime);
 
-    filter.connect(master);
-    master.connect(ctx.destination);
+    // Soft room echo delay for warm tabletop-radio depth
+    const delay = ctx.createDelay(0.6);
+    delay.delayTime.setValueAtTime(0.24, ctx.currentTime);
+    const delayFeedback = ctx.createGain();
+    delayFeedback.gain.setValueAtTime(0.24, ctx.currentTime);
+    const delayWet = ctx.createGain();
+    delayWet.gain.setValueAtTime(0.22, ctx.currentTime);
 
-    const scheduleStep = () => {
-      if (stopped || !ctx || !filter) return;
-      const now = ctx.currentTime;
-      const durSec = station.tempoMs / 1000;
+    masterFilter.connect(masterGain);
+    masterFilter.connect(delay);
+    delay.connect(delayFeedback);
+    delayFeedback.connect(delay);
+    delay.connect(delayWet);
+    delayWet.connect(masterGain);
+    masterGain.connect(ctx.destination);
 
-      // Soft warm plucked melody note
-      const melFreq = station.notes[step % station.notes.length];
-      const melOsc = ctx.createOscillator();
-      const melGain = ctx.createGain();
-      melOsc.type = 'triangle';
-      melOsc.frequency.setValueAtTime(melFreq, now);
-      melGain.gain.setValueAtTime(0.0001, now);
-      melGain.gain.linearRampToValueAtTime(0.55, now + 0.045);
-      melGain.gain.exponentialRampToValueAtTime(0.0001, now + durSec * 1.35);
-      melOsc.connect(melGain);
-      melGain.connect(filter);
-      melOsc.start(now);
-      melOsc.stop(now + durSec * 1.4);
-
-      // Warm bass drone every 2 beats
-      if (step % 2 === 0) {
-        const bassIdx = Math.floor(step / 2) % station.bass.length;
-        const bassFreq = station.bass[bassIdx];
-        const bassOsc = ctx.createOscillator();
-        const bassGain = ctx.createGain();
-        bassOsc.type = 'sine';
-        bassOsc.frequency.setValueAtTime(bassFreq, now);
-        bassGain.gain.setValueAtTime(0.0001, now);
-        bassGain.gain.linearRampToValueAtTime(0.45, now + 0.09);
-        bassGain.gain.exponentialRampToValueAtTime(0.0001, now + durSec * 2.1);
-        bassOsc.connect(bassGain);
-        bassGain.connect(filter);
-        bassOsc.start(now);
-        bassOsc.stop(now + durSec * 2.15);
-      }
-
-      step += 1;
-      timerId = window.setTimeout(scheduleStep, station.tempoMs);
-    };
-
-    scheduleStep();
+    nextLoopTime = ctx.currentTime + 0.08;
+    scheduleLoop();
   } catch {
     stop();
   }

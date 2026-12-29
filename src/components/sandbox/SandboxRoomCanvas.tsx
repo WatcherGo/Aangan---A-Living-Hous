@@ -996,9 +996,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       room.setTvSlideshow?.(active, slides);
     };
     syncTvSlideshowRef.current = syncTvSlideshow;
-    if (tvSlideshowActiveRef.current) {
-      syncTvSlideshow(true, tvSlidesRef.current);
-    }
+    syncTvSlideshow(tvSlideshowActiveRef.current, tvSlidesRef.current);
 
     // Dedicated group for user-placed items (real wall photos, flat shelf cutouts, and legacy floor items)
     let itemsDisposed = false;

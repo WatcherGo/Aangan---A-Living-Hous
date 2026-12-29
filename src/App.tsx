@@ -979,7 +979,7 @@ function HouseWorkspace({
             originalText: starterLine.text,
             translatedText: starterLine.text,
             createdAtIso: '',
-            audioUrl: `/assets/demo/voices/${starterLine.file}`,
+            audioUrl: null,
           });
         }
       }
@@ -1493,10 +1493,7 @@ function HouseWorkspace({
         senderMemberId: speaker.memberId,
         senderName: speaker.name,
         text: picked.text,
-        audioUrl:
-          effectiveRoomId === LIVING_ROOM_ID && picked.file
-            ? `/assets/demo/voices/${picked.file}`
-            : null,
+        audioUrl: null,
         createdAtMs: Date.now(),
       };
 

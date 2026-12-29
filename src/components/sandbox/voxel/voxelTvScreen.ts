@@ -218,7 +218,9 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     texture.needsUpdate = true;
   };
 
-  const renderSlide = (index: number) => {
+  let hasIdleSlidePainted = false;
+
+  const renderSlide = (index: number, showBar: boolean) => {
     if (!ctx || disposed) return;
     if (slides.length === 0) {
       drawEmptySlideshow();
@@ -230,10 +232,12 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     const token = ++loadToken;
     releasePendingImg();
 
-    // Paint clean backdrop + title immediately while image loads
+    // Paint clean backdrop immediately while image loads
     ctx.fillStyle = '#191714';
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
-    drawTitleBar(slide.title, safeIndex, slides.length);
+    if (showBar) {
+      drawTitleBar(slide.title, safeIndex, slides.length);
+    }
     texture.needsUpdate = true;
 
     const img = new Image();
@@ -256,16 +260,24 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
         if (iw > 0 && ih > 0) {
-          const photoAreaH = SCREEN_H - 30;
-          const scale = Math.min(SCREEN_W / iw, photoAreaH / ih);
+          const photoAreaH = showBar ? SCREEN_H - 30 : SCREEN_H;
+          const scale = showBar
+            ? Math.min(SCREEN_W / iw, photoAreaH / ih)
+            : Math.max(SCREEN_W / iw, photoAreaH / ih);
           const dw = Math.round(iw * scale);
           const dh = Math.round(ih * scale);
           const dx = Math.round((SCREEN_W - dw) / 2);
           const dy = Math.round((photoAreaH - dh) / 2);
           ctx.drawImage(img, dx, dy, dw, dh);
         }
-        drawTitleBar(slide.title, safeIndex, slides.length);
+        if (showBar) {
+          drawTitleBar(slide.title, safeIndex, slides.length);
+        }
         texture.needsUpdate = true;
+      }
+
+      if (!showBar) {
+        hasIdleSlidePainted = true;
       }
 
       // Immediately release decoded HTMLImageElement once painted onto the single reused canvas
@@ -275,6 +287,10 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     img.onerror = () => {
       if (loadToken === token) {
         releasePendingImg();
+        if (!slideshowActive) {
+          hasIdleSlidePainted = false;
+          drawSunsetFrame(lastElapsedSec);
+        }
       }
     };
 
@@ -285,32 +301,43 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     if (disposed) return;
     const prevSignature = slides.map((s) => `${s.id}:${s.imageUrl}:${s.title}`).join('|');
     const nextSignature = nextSlides.map((s) => `${s.id}:${s.imageUrl}:${s.title}`).join('|');
+    const wasActive = slideshowActive;
+    const signatureChanged = prevSignature !== nextSignature;
 
-    if (!active) {
-      if (slideshowActive) {
-        slideshowActive = false;
-        slides = [];
-        loadToken += 1;
-        releasePendingImg();
-        slideStartedAtSec = -1;
+    slideshowActive = active;
+    slides = nextSlides;
+
+    if (slides.length === 0) {
+      hasIdleSlidePainted = false;
+      loadToken += 1;
+      releasePendingImg();
+      slideStartedAtSec = -1;
+      if (active) {
+        drawEmptySlideshow();
+      } else {
         lastDraw = lastElapsedSec;
         drawSunsetFrame(lastElapsedSec);
       }
       return;
     }
 
-    const wasActive = slideshowActive;
-    slideshowActive = true;
-    slides = nextSlides;
+    if (!active) {
+      slideStartedAtSec = -1;
+      if (wasActive || signatureChanged || !hasIdleSlidePainted) {
+        slideIndex = 0;
+        renderSlide(0, false);
+      }
+      return;
+    }
 
-    if (!wasActive || prevSignature !== nextSignature) {
+    if (!wasActive || signatureChanged) {
       if (!wasActive) {
         slideIndex = 0;
         slideStartedAtSec = lastElapsedSec;
-      } else if (slides.length > 0) {
+      } else {
         slideIndex = slideIndex % slides.length;
       }
-      renderSlide(slideIndex);
+      renderSlide(slideIndex, true);
     }
   };
 
@@ -322,14 +349,22 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     material.emissiveIntensity = slideshowActive ? (lightsOff ? 0.85 : 0.78) : lightsOff ? 0.88 : 0.68;
 
     if (slideshowActive) {
+      if (slides.length === 0) {
+        return;
+      }
       if (slideStartedAtSec < 0) {
         slideStartedAtSec = elapsedSec;
       }
       if (slides.length > 1 && elapsedSec - slideStartedAtSec >= SLIDE_DURATION_SEC) {
         slideStartedAtSec = elapsedSec;
         slideIndex = (slideIndex + 1) % slides.length;
-        renderSlide(slideIndex);
+        renderSlide(slideIndex, true);
       }
+      return;
+    }
+
+    // Only animate the default sunset preview when no memory images are available
+    if (slides.length > 0) {
       return;
     }
 

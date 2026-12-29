@@ -100,6 +100,18 @@ export function buildWhatsAppHref(phoneNumber?: string): string | null {
   return `https://wa.me/${phoneNumber.slice(1)}`;
 }
 
+const DEMO_DIALER_NUMBERS: Record<string, string> = {
+  amma: '+12025550101',
+  appa: '+12025550102',
+  aarav: '+12025550103',
+  diya: '+12025550104',
+  dadi: '+12025550105',
+};
+
+export function getDemoDialerNumber(memberId: string): string {
+  return DEMO_DIALER_NUMBERS[memberId] ?? '+12025550100';
+}
+
 export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
   {
     id: 'amma',
@@ -109,6 +121,7 @@ export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
     kind: 'human',
     defaultLanguageCode: 'ta-IN',
     voiceSpeaker: 'priya',
+    phoneNumber: '+12025550101',
     roomColors: {
       wall: '#F2E5C6',
       wallCap: '#DDD0AE',
@@ -126,6 +139,7 @@ export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
     kind: 'human',
     defaultLanguageCode: 'hi-IN',
     voiceSpeaker: 'shubh',
+    phoneNumber: '+12025550102',
     roomColors: {
       wall: '#D0DCE5',
       wallCap: '#B8C7D3',
@@ -143,6 +157,7 @@ export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
     kind: 'human',
     defaultLanguageCode: 'en-IN',
     voiceSpeaker: 'shubh',
+    phoneNumber: '+12025550103',
     roomColors: {
       wall: '#CEE0D1',
       wallCap: '#B5CBB8',
@@ -160,6 +175,7 @@ export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
     kind: 'human',
     defaultLanguageCode: 'te-IN',
     voiceSpeaker: 'priya',
+    phoneNumber: '+12025550104',
     roomColors: {
       wall: '#F0D4C8',
       wallCap: '#DBBCAF',
@@ -177,6 +193,7 @@ export const SAMPLE_FAMILY_MEMBERS: FamilyMember[] = [
     kind: 'human',
     defaultLanguageCode: 'gu-IN',
     voiceSpeaker: 'priya',
+    phoneNumber: '+12025550105',
     roomColors: {
       wall: '#E6DCC8',
       wallCap: '#D0C4AC',

@@ -9,6 +9,7 @@ import {
   buildTelHref,
   buildWhatsAppHref,
   FamilyMember,
+  getDemoDialerNumber,
   SARVAM_LANGUAGES,
   SarvamLanguageCode,
 } from '../../types/family';
@@ -1194,11 +1195,24 @@ export const RoomPhoneModal: React.FC<RoomPhoneModalProps> = ({
                             </div>
                           </div>
                         ) : isDemo ? (
-                          <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                            <span className="font-pixel-body text-base text-[#575045]">
+                          <div className="flex flex-col gap-1.5 pt-0.5">
+                            <span className="font-pixel-body text-base leading-none text-[#575045] truncate">
+                              {member.phoneNumber || getDemoDialerNumber(member.id)} ·{' '}
                               {memberLogged === 'demo' ? t('phone.loggedDemo') : cadenceLabel}
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <a
+                                href={
+                                  buildTelHref(member.phoneNumber) ??
+                                  buildTelHref(getDemoDialerNumber(member.id)) ??
+                                  'tel:+12025550100'
+                                }
+                                onClick={() => handleCallLogged(member, 'demo')}
+                                className="min-h-[36px] px-2.5 bg-[#3e7c67] border-2 border-[#1d1b18] shadow-[inset_-2px_-2px_0_#2b5748,inset_2px_2px_0_#59a087] flex items-center gap-1 font-pixel-display text-[7px] text-[#f6f2e8] no-underline shrink-0"
+                              >
+                                <PixelPhoneIcon className="w-3 h-3 shrink-0" />
+                                <span>{t('phone.dialCall')}</span>
+                              </a>
                               {onLeaveVoiceNote ? (
                                 <button
                                   type="button"
@@ -1216,9 +1230,8 @@ export const RoomPhoneModal: React.FC<RoomPhoneModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleCallLogged(member, 'demo')}
-                                className="min-h-[36px] px-3 bg-[#3e7c67] border-2 border-[#1d1b18] shadow-[inset_-2px_-2px_0_#2b5748,inset_2px_2px_0_#59a087] flex items-center gap-1.5 font-pixel-display text-[7px] text-[#f6f2e8] cursor-pointer shrink-0"
+                                className="pixel-btn-surface min-h-[36px] px-2.5 border-2 border-[#1d1b18] flex items-center gap-1 font-pixel-display text-[7px] text-[#1d1b18] cursor-pointer shrink-0"
                               >
-                                <PixelPhoneIcon className="w-3 h-3 shrink-0" />
                                 <span>
                                   {daysSince === 0 ? t('phone.calledAgain') : t('phone.markCalled')}
                                 </span>

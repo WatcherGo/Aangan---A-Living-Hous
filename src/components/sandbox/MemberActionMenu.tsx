@@ -15,7 +15,7 @@ import {
   GiftType,
   MAX_GIFT_NOTE_LENGTH,
 } from '../../types/chat';
-import { buildTelHref, FamilyMember } from '../../types/family';
+import { buildTelHref, FamilyMember, getDemoDialerNumber } from '../../types/family';
 
 interface MemberActionMenuProps {
   member: FamilyMember;
@@ -59,7 +59,9 @@ export const MemberActionMenu: React.FC<MemberActionMenuProps> = ({
     setErrorMsg(null);
   }, [member.id]);
 
-  const telHref = isDemo ? null : buildTelHref(member.phoneNumber);
+  const telHref = isDemo
+    ? buildTelHref(member.phoneNumber) ?? buildTelHref(getDemoDialerNumber(member.id))
+    : buildTelHref(member.phoneNumber);
   const stopEvent = (event: React.SyntheticEvent) => {
     event.stopPropagation();
   };
@@ -126,21 +128,12 @@ export const MemberActionMenu: React.FC<MemberActionMenuProps> = ({
             <span>MESSAGE</span>
           </button>
 
-          {/* Call = green phone (disabled in demo or when no number & cannot edit) */}
-          {isDemo ? (
-            <button
-              type="button"
-              disabled
-              aria-label="Call unavailable in demo"
-              className={`${baseTileClasses} bg-[#9ca3af] text-[#1d1b18] border-[#575045]`}
-            >
-              <Phone className="w-5 h-5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
-              <span>CALL</span>
-            </button>
-          ) : telHref ? (
+          {/* Call = green phone (uses sample 555 number in demo) */}
+          {telHref ? (
             <a
               href={telHref}
               onClick={onClose}
+              aria-label={isDemo ? `Call ${member.name} (sample number)` : `Call ${member.name}`}
               className={`${baseTileClasses} bg-[#15803d] text-white hover:bg-[#166534] active:bg-[#14532d] no-underline`}
             >
               <Phone className="w-5 h-5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
