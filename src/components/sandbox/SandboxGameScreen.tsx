@@ -30,6 +30,7 @@ import {
   MemberLocation,
   RoomCharacter,
   RoomColorOverrides,
+  SarvamLanguageCode,
 } from '../../types/family';
 import { GiftType } from '../../types/chat';
 import { ItemSpot, ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
@@ -175,6 +176,7 @@ interface SandboxGameScreenProps {
   externalModalOpen?: boolean;
   bubbleVoiceEnabled?: boolean;
   onToggleBubbleVoice?: () => void;
+  preferredLanguage?: SarvamLanguageCode;
 }
 
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
@@ -236,6 +238,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   externalModalOpen = false,
   bubbleVoiceEnabled = true,
   onToggleBubbleVoice,
+  preferredLanguage,
 }) => {
   const { t } = useI18n();
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
@@ -1237,6 +1240,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           autoPlayDemoBubbles={Boolean(isDemo && !isMemberRoom)}
           voiceEnabled={bubbleVoiceEnabled}
           playbackBlocked={roomAudioBlocked}
+          preferredLanguage={preferredLanguage}
           onDismissBubble={onDismissBubble ?? (() => {})}
         />
 

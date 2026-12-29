@@ -3,7 +3,8 @@ import {
   claimAudioChannel,
   releaseAudioChannel,
 } from '../../utils/roomAudioController';
-import { RoomCharacter } from '../../types/family';
+import { RoomCharacter, SarvamLanguageCode } from '../../types/family';
+import { translateAndSpeakMessage } from '../../services/sarvamService';
 import { PixelSpeakerOffIcon, PixelSpeakerOnIcon } from '../pixel/PixelIcons';
 
 export interface SpeechBubbleItem {
@@ -13,6 +14,8 @@ export interface SpeechBubbleItem {
   senderName: string;
   text: string;
   audioUrl: string | null;
+  languageCode?: SarvamLanguageCode;
+  speaker?: 'priya' | 'shubh';
   createdAtMs: number;
 }
 
@@ -24,6 +27,8 @@ const SILENT_WAV_DATA_URI =
 
 // Cache audio URLs that returned missing/unplayable responses so the UI shows bubbles silently without retrying
 const missingAudioUrls = new Set<string>();
+// Cache live Sarvam translations+audio per (text, targetLanguage, speaker) so repeat taps never re-call Sarvam
+const translatedBubbleCache = new Map<string, { text: string; audioUrl: string }>();
 
 interface RoomSpeechBubblesProps {
   bubbles: SpeechBubbleItem[];
@@ -36,6 +41,7 @@ interface RoomSpeechBubblesProps {
   autoPlayDemoBubbles?: boolean;
   voiceEnabled?: boolean;
   playbackBlocked?: boolean;
+  preferredLanguage?: SarvamLanguageCode;
   onDismissBubble: (id: string) => void;
 }
 
@@ -50,9 +56,12 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
   autoPlayDemoBubbles = false,
   voiceEnabled = true,
   playbackBlocked = false,
+  preferredLanguage,
   onDismissBubble,
 }) => {
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const [translatedRevision, setTranslatedRevision] = useState(0);
   const [fadingIds, setFadingIds] = useState<Record<string, boolean>>({});
   const [missingRevision, setMissingRevision] = useState(0);
   const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() =>
@@ -64,8 +73,12 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
   audioUnlockedRef.current = audioUnlocked;
   const playingIdRef = useRef<string | null>(null);
   playingIdRef.current = playingId;
+  const translatingIdRef = useRef<string | null>(null);
+  translatingIdRef.current = translatingId;
   const playTokenRef = useRef(0);
   const autoHandledIdsRef = useRef<Set<string>>(new Set());
+  const playbackBlockedRef = useRef(playbackBlocked);
+  playbackBlockedRef.current = playbackBlocked;
 
   const fadeTimersRef = useRef<Map<string, number>>(new Map());
   const removeTimersRef = useRef<Map<string, number>>(new Map());
@@ -143,10 +156,40 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
     return currentId;
   }, []);
 
+  const getTranslationKey = useCallback(
+    (bubble: SpeechBubbleItem): string | null => {
+      if (!preferredLanguage) return null;
+      const speaker = bubble.speaker ?? 'priya';
+      return `${bubble.text}::${preferredLanguage}::${speaker}`;
+    },
+    [preferredLanguage],
+  );
+
+  const needsTranslation = useCallback(
+    (bubble: SpeechBubbleItem): boolean =>
+      Boolean(
+        preferredLanguage &&
+          bubble.languageCode &&
+          bubble.languageCode !== preferredLanguage &&
+          bubble.text.trim().length > 0,
+      ),
+    [preferredLanguage],
+  );
+
+  const getCachedTranslation = useCallback(
+    (bubble: SpeechBubbleItem): { text: string; audioUrl: string } | null => {
+      if (!needsTranslation(bubble)) return null;
+      const key = getTranslationKey(bubble);
+      if (!key) return null;
+      return translatedBubbleCache.get(key) ?? null;
+    },
+    [getTranslationKey, needsTranslation],
+  );
+
   const playBubbleAudio = useCallback(
-    (bubble: SpeechBubbleItem, fromAutoplay: boolean) => {
-      const url = bubble.audioUrl;
-      if (!url || missingAudioUrls.has(url)) {
+    (bubble: SpeechBubbleItem, fromAutoplay: boolean, overrideUrl?: string) => {
+      const url = overrideUrl ?? bubble.audioUrl;
+      if (!url || (!url.startsWith('data:') && missingAudioUrls.has(url))) {
         return;
       }
 
@@ -179,7 +222,7 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
       const finish = (markMissing: boolean) => {
         if (playTokenRef.current !== token) return;
         releaseAudioChannel('speech-bubbles');
-        if (markMissing && !missingAudioUrls.has(url)) {
+        if (markMissing && !url.startsWith('data:') && !missingAudioUrls.has(url)) {
           missingAudioUrls.add(url);
           setMissingRevision((n) => n + 1);
         }
@@ -327,23 +370,29 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
       return;
     }
 
-    const candidate = bubbles.find(
-      (b) =>
-        b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX) &&
-        Boolean(b.audioUrl) &&
-        !missingAudioUrls.has(b.audioUrl!) &&
-        !autoHandledIdsRef.current.has(b.id),
-    );
+    const candidate = bubbles.find((b) => {
+      if (!b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX) || autoHandledIdsRef.current.has(b.id)) {
+        return false;
+      }
+      if (needsTranslation(b)) {
+        return Boolean(getCachedTranslation(b));
+      }
+      return Boolean(b.audioUrl) && !missingAudioUrls.has(b.audioUrl!);
+    });
     if (!candidate) return;
 
     autoHandledIdsRef.current.add(candidate.id);
-    playBubbleAudio(candidate, true);
+    const cached = getCachedTranslation(candidate);
+    playBubbleAudio(candidate, true, cached?.audioUrl);
   }, [
     bubbles,
     autoPlayDemoBubbles,
     playbackBlocked,
     audioUnlocked,
     missingRevision,
+    translatedRevision,
+    needsTranslation,
+    getCachedTranslation,
     playBubbleAudio,
   ]);
 
@@ -372,7 +421,7 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
       setAudioUnlocked(true);
     }
 
-    if (!voiceEnabled || playbackBlocked || !bubble.audioUrl || missingAudioUrls.has(bubble.audioUrl)) {
+    if (!voiceEnabled || playbackBlocked) {
       return;
     }
 
@@ -385,6 +434,68 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
     if (bubble.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX)) {
       autoHandledIdsRef.current.add(bubble.id);
     }
+
+    if (needsTranslation(bubble) && preferredLanguage) {
+      const cached = getCachedTranslation(bubble);
+      if (cached) {
+        playBubbleAudio(bubble, false, cached.audioUrl);
+        return;
+      }
+      if (translatingIdRef.current === bubble.id) {
+        return;
+      }
+      const cacheKey = getTranslationKey(bubble);
+      if (!cacheKey) return;
+      const speaker = bubble.speaker ?? 'priya';
+      const token = playTokenRef.current + 1;
+      stopAudio();
+      playTokenRef.current = token;
+      clearBubbleTimers(bubble.id);
+      setTranslatingId(bubble.id);
+      translatingIdRef.current = bubble.id;
+      void translateAndSpeakMessage({
+        text: bubble.text,
+        targetLanguageCode: preferredLanguage,
+        speaker,
+      })
+        .then((result) => {
+          const dataUrl = `data:audio/wav;base64,${result.audioBase64}`;
+          translatedBubbleCache.set(cacheKey, {
+            text: result.translatedText,
+            audioUrl: dataUrl,
+          });
+          setTranslatedRevision((n) => n + 1);
+          if (translatingIdRef.current === bubble.id) {
+            translatingIdRef.current = null;
+            setTranslatingId(null);
+          }
+          if (
+            playTokenRef.current !== token ||
+            playbackBlockedRef.current ||
+            !bubblesRef.current.some((b) => b.id === bubble.id)
+          ) {
+            if (bubblesRef.current.some((b) => b.id === bubble.id)) {
+              scheduleBubbleDismiss(bubble.id);
+            }
+            return;
+          }
+          playBubbleAudio(bubble, false, dataUrl);
+        })
+        .catch(() => {
+          if (translatingIdRef.current === bubble.id) {
+            translatingIdRef.current = null;
+            setTranslatingId(null);
+          }
+          if (bubblesRef.current.some((b) => b.id === bubble.id)) {
+            scheduleBubbleDismiss(bubble.id);
+          }
+        });
+      return;
+    }
+
+    if (!bubble.audioUrl || missingAudioUrls.has(bubble.audioUrl)) {
+      return;
+    }
     playBubbleAudio(bubble, false);
   };
 
@@ -393,7 +504,14 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
   };
 
   const hasUsableAudio = (bubble: SpeechBubbleItem) =>
-    voiceEnabled && Boolean(bubble.audioUrl) && !missingAudioUrls.has(bubble.audioUrl!);
+    voiceEnabled &&
+    (needsTranslation(bubble) ||
+      (Boolean(bubble.audioUrl) && !missingAudioUrls.has(bubble.audioUrl!)));
+
+  const getDisplayText = (bubble: SpeechBubbleItem): string => {
+    void translatedRevision;
+    return getCachedTranslation(bubble)?.text ?? bubble.text;
+  };
 
   const inRoomBubbles = bubbles.filter(
     (b): b is SpeechBubbleItem & { senderMemberId: string } =>
@@ -435,8 +553,10 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
       {/* In-room bubbles anchored imperatively above each sender */}
       {inRoomBubbles.map((bubble) => {
         const isPlaying = playingId === bubble.id;
-        const isFading = Boolean(fadingIds[bubble.id]) && !isPlaying;
+        const isTranslating = translatingId === bubble.id;
+        const isFading = Boolean(fadingIds[bubble.id]) && !isPlaying && !isTranslating;
         const showSpeaker = hasUsableAudio(bubble);
+        const displayText = getDisplayText(bubble);
         return (
           <button
             key={bubble.id}
@@ -455,7 +575,7 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
               e.stopPropagation();
               handleTapBubble(bubble);
             }}
-            aria-label={`${bubble.senderName}: ${bubble.text}`}
+            aria-label={`${bubble.senderName}: ${displayText}`}
             className={`pointer-events-auto absolute top-0 left-0 max-w-[184px] min-w-[84px] bg-[#fffdf7] text-[#1d1b18] border-2 border-[#1d1b18] shadow-[2px_2px_0_0_#1d1b18] px-2.5 py-1.5 text-left cursor-pointer transition-opacity duration-[450ms] ${
               isPlaying ? 'ring-2 ring-[#b93524]' : ''
             } ${isFading ? 'opacity-0' : 'opacity-100'}`}
@@ -463,13 +583,17 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
           >
             <span className="flex items-start gap-1.5">
               <span className="font-pixel-body text-base leading-tight line-clamp-2 break-words flex-1 min-w-0">
-                {bubble.text}
+                {displayText}
               </span>
               {showSpeaker ? (
                 isPlaying ? (
                   <PixelSpeakerOffIcon className="w-3.5 h-3.5 text-[#b93524] shrink-0 mt-0.5" />
                 ) : (
-                  <PixelSpeakerOnIcon className="w-3.5 h-3.5 text-[#575045] shrink-0 mt-0.5" />
+                  <PixelSpeakerOnIcon
+                    className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                      isTranslating ? 'text-[#d9822b] animate-pulse' : 'text-[#575045]'
+                    }`}
+                  />
                 )
               ) : null}
             </span>
@@ -493,11 +617,13 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
               e.stopPropagation();
               handleTapBubble(latestOffRoom);
             }}
-            aria-label={`${latestOffRoom.senderName}: ${latestOffRoom.text}`}
+            aria-label={`${latestOffRoom.senderName}: ${getDisplayText(latestOffRoom)}`}
             className={`pointer-events-auto max-w-[300px] bg-[#f6f2e8] text-[#1d1b18] border-2 border-[#1d1b18] shadow-[2px_2px_0_0_#1d1b18] px-3 py-1.5 flex items-center gap-2 text-left cursor-pointer transition-opacity duration-[450ms] ${
               playingId === latestOffRoom.id ? 'ring-2 ring-[#b93524]' : ''
             } ${
-              Boolean(fadingIds[latestOffRoom.id]) && playingId !== latestOffRoom.id
+              Boolean(fadingIds[latestOffRoom.id]) &&
+              playingId !== latestOffRoom.id &&
+              translatingId !== latestOffRoom.id
                 ? 'opacity-0'
                 : 'opacity-100'
             }`}
@@ -507,14 +633,20 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
                 {latestOffRoom.senderName}
               </span>
               <span className="font-pixel-body text-base text-[#1d1b18] leading-tight line-clamp-2 break-words block">
-                {latestOffRoom.text}
+                {getDisplayText(latestOffRoom)}
               </span>
             </div>
             {hasUsableAudio(latestOffRoom) ? (
               playingId === latestOffRoom.id ? (
                 <PixelSpeakerOffIcon className="w-4 h-4 text-[#b93524] shrink-0" />
               ) : (
-                <PixelSpeakerOnIcon className="w-4 h-4 text-[#1d1b18] shrink-0" />
+                <PixelSpeakerOnIcon
+                  className={`w-4 h-4 shrink-0 ${
+                    translatingId === latestOffRoom.id
+                      ? 'text-[#d9822b] animate-pulse'
+                      : 'text-[#1d1b18]'
+                  }`}
+                />
               )
             ) : null}
           </button>

@@ -261,7 +261,7 @@ function HouseWorkspace({
   onSignOut,
   onExitDemo,
 }: HouseWorkspaceProps) {
-  const { t, syncFromMemberLanguage } = useI18n();
+  const { t, language, syncFromMemberLanguage } = useI18n();
   const isSyncedAccount = Boolean(syncedMemberAdapter);
   const [onboardingDone, setOnboardingDone] = useState<boolean>(() =>
     isSyncedAccount ? true : hasCompletedOnboarding(),
@@ -392,6 +392,9 @@ function HouseWorkspace({
   useEffect(() => {
     syncFromMemberLanguage(claimedMemberLang);
   }, [claimedMemberLang, syncFromMemberLanguage]);
+
+  const userDesiredLanguage: SarvamLanguageCode =
+    language !== 'en-IN' ? language : (claimedMemberLang ?? 'en-IN');
 
   useEffect(() => {
     const el = appShellRef.current as (HTMLDivElement & { inert?: boolean }) | null;
@@ -1343,6 +1346,8 @@ function HouseWorkspace({
           : (msg.senderName || 'Family'),
         text: msg.translatedText,
         audioUrl: msg.audioUrl ?? null,
+        languageCode: (msg.targetLanguageCode as SarvamLanguageCode) ?? undefined,
+        speaker: recipientMember?.voiceSpeaker ?? 'priya',
         createdAtMs: now,
       });
     }
@@ -1488,6 +1493,7 @@ function HouseWorkspace({
         ? memberVoice.lines
         : DEFAULT_DEMO_SAMPLE_LINES;
       const picked = pool[round % pool.length];
+      const speakerMember = familyMembers.find((m) => m.id === speaker.memberId);
       const nextBubble: SpeechBubbleItem = {
         id: `${DEMO_SAMPLE_BUBBLE_PREFIX}${speaker.memberId}-${Date.now()}`,
         senderKey: speaker.memberId,
@@ -1495,6 +1501,11 @@ function HouseWorkspace({
         senderName: speaker.name,
         text: picked.text,
         audioUrl: picked.file ? `/assets/demo/voices/${picked.file}` : null,
+        languageCode: (memberVoice?.languageCode as SarvamLanguageCode) ?? 'en-IN',
+        speaker:
+          memberVoice?.speaker === 'shubh' || speakerMember?.voiceSpeaker === 'shubh'
+            ? 'shubh'
+            : 'priya',
         createdAtMs: Date.now(),
       };
 
@@ -1649,6 +1660,7 @@ function HouseWorkspace({
               houseMemoryPhotos={houseMemoryPhotos}
               radioClips={radioClips}
               onMarkCalled={handleMarkMemberCalled}
+              preferredLanguage={userDesiredLanguage}
               />
             </Suspense>
         ) : (
