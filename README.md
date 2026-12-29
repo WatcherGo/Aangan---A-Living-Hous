@@ -47,8 +47,8 @@ Families live in different cities and often speak different languages with diffe
 | Saaras (`saaras:v4`) | Speech-to-text for voice notes and item voice stories | `server/sarvamRoutes.ts` |
 | Dictate (`dictate-v1`) | Voice input for Ask Aangan with family/pet vocabulary biasing | `server/sarvamRoutes.ts` |
 | `sarvam-105b` | Ask Aangan tool router + Before You Call starter generator (`/call-opener`) | `server/sarvamRoutes.ts` |
-| Mayura (`mayura:v1`) | Translation into the listener's or chosen language (chat, inbox, reminders, call openers, UI script) | `server/sarvamRoutes.ts`, `scripts/translate-ui.mjs` |
-| Bulbul (`bulbul:v3`) | Speech synthesis for translated messages, reminders, and call openers | `server/sarvamRoutes.ts` |
+| Mayura (`mayura:v1`) | Translation into the listener's or chosen language (chat, inbox, reminders, call openers) | `server/sarvamRoutes.ts` |
+| Bulbul (`bulbul:v3`) | Speech synthesis for translated messages, reminders, call openers, and bundled demo family voices | `server/sarvamRoutes.ts`, `public/assets/demo/voices/` |
 
 Supported language codes (11): `en-IN`, `hi-IN`, `bn-IN`, `ta-IN`, `te-IN`, `kn-IN`, `ml-IN`, `mr-IN`, `gu-IN`, `pa-IN`, `od-IN`.
 
@@ -127,7 +127,6 @@ See [`CREDITS.md`](./CREDITS.md) for demo image credits. All built-in demo illus
 
 ## What's next
 
-- Add pre-recorded multilingual demo voice clips to showcase natural speech on first tap even in offline previews.
 - Expand full UI localization across the remaining 8 supported Indian languages.
 - Add push notifications for incoming family voice notes and call reminders on mobile PWAs.
 - Split large UI containers (`App.tsx`, `SandboxRoomCanvas.tsx`, `AskAanganModal.tsx`) into smaller hooks and sub-modules and lazy-load secondary modals to trim initial bundle size.

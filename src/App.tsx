@@ -979,7 +979,7 @@ function HouseWorkspace({
             originalText: starterLine.text,
             translatedText: starterLine.text,
             createdAtIso: '',
-            audioUrl: null,
+            audioUrl: starterLine.file ? `/assets/demo/voices/${starterLine.file}` : null,
           });
         }
       }
@@ -1045,8 +1045,9 @@ function HouseWorkspace({
       clips.push(clip);
     };
 
-    // 1. Saved family chat voice notes (never calls Sarvam)
+    // 1. Saved family chat voice notes (skip synthetic demo starter so demo radio keeps playing melodies)
     for (const note of voiceNotes) {
+      if (note.id === 'demo-amma-voice-note-0') continue;
       const audioSrc =
         note.audioUrl ||
         (note.audioBase64 ? `data:audio/wav;base64,${note.audioBase64}` : null);
@@ -1493,7 +1494,7 @@ function HouseWorkspace({
         senderMemberId: speaker.memberId,
         senderName: speaker.name,
         text: picked.text,
-        audioUrl: null,
+        audioUrl: picked.file ? `/assets/demo/voices/${picked.file}` : null,
         createdAtMs: Date.now(),
       };
 
