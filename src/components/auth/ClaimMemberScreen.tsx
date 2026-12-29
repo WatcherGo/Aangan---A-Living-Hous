@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { ConvexError } from 'convex/values';
 import { LogOut, UserPlus } from 'lucide-react';
 import { useI18n } from '../../i18n/I18nContext';
@@ -9,7 +9,11 @@ import {
   SARVAM_LANGUAGES,
   SarvamLanguageCode,
 } from '../../types/family';
-import { AvatarPreviewCanvas } from '../onboarding/AvatarPreviewCanvas';
+const AvatarPreviewCanvas = lazy(() =>
+  import('../onboarding/AvatarPreviewCanvas').then((m) => ({
+    default: m.AvatarPreviewCanvas,
+  })),
+);
 import { OnboardingScreen } from '../onboarding/OnboardingScreen';
 
 type ClaimView = 'pick' | 'preview' | 'customize' | 'new';
@@ -93,9 +97,12 @@ export const ClaimMemberScreen: React.FC<ClaimMemberScreenProps> = ({
 
   const handleSignOutClick = async () => {
     if (isBusy) return;
+    setErrorMsg(null);
     setSigningOut(true);
     try {
       await onSignOut();
+    } catch {
+      setErrorMsg(t('auth.err.signOutFailed'));
     } finally {
       setSigningOut(false);
     }
@@ -169,7 +176,9 @@ export const ClaimMemberScreen: React.FC<ClaimMemberScreenProps> = ({
           aria-label={selectedMember.name}
           className="flex-1 min-h-[200px] relative bg-[#d4deb3] border-b-2 border-[#1d1b18] overflow-hidden"
         >
-          <AvatarPreviewCanvas traits={selectedAvatar} memberLabel={selectedMember.name} />
+          <Suspense fallback={<div className="w-full h-full bg-[#d4deb3]" />}>
+            <AvatarPreviewCanvas traits={selectedAvatar} memberLabel={selectedMember.name} />
+          </Suspense>
 
           <div className="absolute bottom-2.5 left-3 z-10 pointer-events-none bg-[#f6f2e8] border-2 border-[#1d1b18] px-2.5 py-1 max-w-[calc(100%-24px)]">
             <span className="font-pixel-display text-[8px] text-[#1d1b18] uppercase block truncate">

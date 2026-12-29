@@ -256,3 +256,157 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
     },
   };
 }
+
+/**
+ * Builds a tactile, clickable 3D voxel keepsake (trophy, radio, diya, books, etc.) for a shelf slot.
+ */
+export function buildShelfKeepsakeMesh(
+  kind: 'trophy' | 'radio' | 'books' | 'diya' | 'vase' | 'chai' | 'clock' | 'plant' | 'tray',
+): BuiltMemoryVisual {
+  const group = new THREE.Group();
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const materials: THREE.Material[] = [];
+
+  const makeMat = (
+    color: string,
+    opts?: { roughness?: number; metalness?: number; emissive?: string; emissiveIntensity?: number },
+  ) => {
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      roughness: opts?.roughness ?? 0.85,
+      metalness: opts?.metalness ?? 0.04,
+      ...(opts?.emissive
+        ? { emissive: opts.emissive, emissiveIntensity: opts.emissiveIntensity ?? 0.3 }
+        : {}),
+    });
+    materials.push(mat);
+    return mat;
+  };
+
+  const addBlock = (
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    castShadow = true,
+    receiveShadow = true,
+  ) => {
+    const mesh = new THREE.Mesh(unitBox, mat);
+    mesh.scale.set(w, h, d);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    group.add(mesh);
+    return mesh;
+  };
+
+  const walnutMat = makeMat('#5A3A24', { roughness: 0.9 });
+  const oakMat = makeMat('#9A6B46', { roughness: 0.86 });
+  const goldMat = makeMat('#E2B53B', { roughness: 0.32, metalness: 0.65 });
+  const brassMat = makeMat('#D4A93E', { roughness: 0.38, metalness: 0.55 });
+  const terracottaMat = makeMat('#B85D3B', { roughness: 0.88 });
+  const soilMat = makeMat('#473121', { roughness: 0.95 });
+  const leafBrightMat = makeMat('#68A84C', { roughness: 0.86 });
+  const leafDarkMat = makeMat('#3F753B', { roughness: 0.9 });
+  const ivoryMat = makeMat('#EFEAE0', { roughness: 0.45 });
+  const sageMat = makeMat('#7EA289', { roughness: 0.45 });
+  const redMat = makeMat('#B93524', { roughness: 0.88 });
+  const tealMat = makeMat('#4C8385', { roughness: 0.88 });
+  const slateMat = makeMat('#3A3733', { roughness: 0.86 });
+  const chaiMat = makeMat('#7B4E2D', { roughness: 0.72 });
+  const glowMat = makeMat('#FFCE7A', {
+    roughness: 0.42,
+    emissive: '#FFAA3B',
+    emissiveIntensity: 0.42,
+  });
+
+  if (kind === 'trophy') {
+    // Golden trophy on stepped walnut base with plaque and twin handles
+    addBlock(0.22, 0.055, 0.18, 0, 0.028, 0, walnutMat);
+    addBlock(0.16, 0.04, 0.14, 0, 0.075, 0, walnutMat);
+    addBlock(0.12, 0.028, 0.014, 0, 0.032, 0.092, brassMat, false, false);
+    addBlock(0.05, 0.09, 0.05, 0, 0.14, 0, goldMat);
+    addBlock(0.11, 0.03, 0.11, 0, 0.195, 0, goldMat);
+    addBlock(0.18, 0.14, 0.14, 0, 0.275, 0, goldMat);
+    addBlock(0.21, 0.026, 0.16, 0, 0.355, 0, goldMat);
+    // Left and right handles
+    addBlock(0.035, 0.1, 0.032, -0.115, 0.28, 0, brassMat);
+    addBlock(0.035, 0.1, 0.032, 0.115, 0.28, 0, brassMat);
+    addBlock(0.035, 0.024, 0.032, -0.095, 0.325, 0, brassMat);
+    addBlock(0.035, 0.024, 0.032, 0.095, 0.325, 0, brassMat);
+    addBlock(0.035, 0.024, 0.032, -0.095, 0.235, 0, brassMat);
+    addBlock(0.035, 0.024, 0.032, 0.095, 0.235, 0, brassMat);
+  } else if (kind === 'books') {
+    addBlock(0.06, 0.24, 0.18, -0.09, 0.12, 0, tealMat);
+    addBlock(0.055, 0.28, 0.18, -0.025, 0.14, 0, redMat);
+    addBlock(0.055, 0.22, 0.18, 0.035, 0.11, 0, goldMat);
+    addBlock(0.035, 0.16, 0.16, 0.09, 0.08, 0, walnutMat);
+  } else if (kind === 'radio') {
+    addBlock(0.29, 0.17, 0.15, 0, 0.085, 0, walnutMat);
+    addBlock(0.26, 0.13, 0.022, 0, 0.085, 0.072, oakMat, false, true);
+    for (let i = 0; i < 3; i++) {
+      addBlock(0.12, 0.015, 0.014, -0.05, 0.055 + i * 0.03, 0.086, slateMat, false, false);
+    }
+    addBlock(0.08, 0.036, 0.014, 0.07, 0.11, 0.086, glowMat, false, false);
+    addBlock(0.028, 0.028, 0.022, 0.07, 0.055, 0.09, brassMat, false, false);
+  } else if (kind === 'diya') {
+    addBlock(0.26, 0.055, 0.2, 0, 0.028, 0, tealMat);
+    addBlock(0.22, 0.045, 0.18, 0.01, 0.078, 0, ivoryMat);
+    addBlock(0.11, 0.085, 0.11, 0, 0.142, 0, brassMat);
+    addBlock(0.036, 0.055, 0.036, 0, 0.208, 0, glowMat, false, false);
+  } else if (kind === 'vase') {
+    addBlock(0.16, 0.2, 0.16, 0, 0.1, 0, ivoryMat);
+    addBlock(0.11, 0.07, 0.11, 0, 0.225, 0, ivoryMat);
+    addBlock(0.13, 0.03, 0.13, 0, 0.265, 0, sageMat);
+    addBlock(0.05, 0.14, 0.05, 0, 0.33, 0, leafDarkMat, false, false);
+    addBlock(0.1, 0.06, 0.05, -0.05, 0.35, 0.02, leafBrightMat, false, false);
+    addBlock(0.045, 0.045, 0.045, 0.04, 0.37, 0, goldMat, false, false);
+  } else if (kind === 'chai') {
+    addBlock(0.22, 0.026, 0.22, 0, 0.013, 0, ivoryMat);
+    addBlock(0.14, 0.15, 0.14, 0, 0.095, 0, sageMat);
+    addBlock(0.035, 0.085, 0.045, 0.085, 0.095, 0, sageMat);
+    addBlock(0.1, 0.02, 0.1, 0, 0.172, 0, chaiMat, false, false);
+  } else if (kind === 'clock') {
+    addBlock(0.24, 0.24, 0.09, 0, 0.12, 0, walnutMat);
+    addBlock(0.19, 0.19, 0.098, 0, 0.12, 0.004, brassMat, false, true);
+    addBlock(0.15, 0.15, 0.104, 0, 0.12, 0.007, ivoryMat, false, true);
+    addBlock(0.02, 0.065, 0.012, 0, 0.145, 0.062, slateMat, false, false);
+    addBlock(0.05, 0.018, 0.012, 0.025, 0.12, 0.064, redMat, false, false);
+  } else if (kind === 'plant') {
+    addBlock(0.18, 0.14, 0.18, 0, 0.07, 0, terracottaMat);
+    addBlock(0.21, 0.036, 0.21, 0, 0.145, 0, terracottaMat);
+    addBlock(0.14, 0.03, 0.14, 0, 0.165, 0, soilMat);
+    addBlock(0.22, 0.06, 0.07, 0, 0.22, 0, leafBrightMat);
+    addBlock(0.07, 0.06, 0.22, 0, 0.24, 0, leafDarkMat);
+    addBlock(0.12, 0.12, 0.12, 0, 0.265, 0, leafBrightMat);
+  } else {
+    // Spice tray + ceramic bowl & spice jar
+    addBlock(0.3, 0.026, 0.22, 0, 0.013, 0, walnutMat);
+    addBlock(0.12, 0.09, 0.12, -0.06, 0.07, 0, sageMat);
+    addBlock(0.09, 0.13, 0.09, 0.07, 0.09, -0.02, ivoryMat);
+    addBlock(0.1, 0.03, 0.1, 0.07, 0.165, -0.02, terracottaMat);
+  }
+
+  const hitGeo = new THREE.BoxGeometry(0.46, 0.5, 0.36);
+  const hitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const hitBox = new THREE.Mesh(hitGeo, hitMat);
+  hitBox.position.set(0, 0.25, 0);
+  group.add(hitBox);
+
+  return {
+    object: group,
+    dispose: () => {
+      unitBox.dispose();
+      hitGeo.dispose();
+      hitMat.dispose();
+      for (const mat of materials) mat.dispose();
+    },
+  };
+}

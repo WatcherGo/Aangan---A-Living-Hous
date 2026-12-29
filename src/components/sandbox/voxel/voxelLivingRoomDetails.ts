@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VoxelResourceTracker } from './voxelMaterials';
 import { VoxelPixelTextureSet } from './voxelPixelTextures';
-import { createVoxelTvScreen } from './voxelTvScreen';
+import { createVoxelTvScreen, TvSlideEntry } from './voxelTvScreen';
 
 export interface LivingRoomDetailsOptions {
   roomGroup: THREE.Group;
@@ -18,10 +18,24 @@ export interface LivingRoomDetailsOptions {
   sofaAccentMat: THREE.MeshStandardMaterial;
 }
 
+export interface LivingRoomDetailsState {
+  phoneRinging?: boolean;
+  phoneRingingActive?: boolean;
+  radioPlaying?: boolean;
+}
+
 export interface LivingRoomDetailsController {
-  update: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
+  update: (
+    elapsedSec: number,
+    lightsOff: boolean,
+    reducedMotion: boolean,
+    state?: LivingRoomDetailsState,
+  ) => void;
+  setTvSlideshow: (active: boolean, slides: TvSlideEntry[]) => void;
+  disposeTvSlideshow: () => void;
   phoneHitBox: THREE.Mesh;
   tvHitBox: THREE.Mesh;
+  radioHitBox: THREE.Mesh;
   wallArtHitBox: THREE.Mesh;
 }
 
@@ -505,6 +519,13 @@ export function buildLivingRoomDetails(
   addBlock(radioGroup, 0.036, 0.036, 0.028, 0.115, 0.06, 0.102, brassMat, false, false);
   const antenna = addBlock(radioGroup, 0.014, 0.22, 0.014, 0.12, 0.28, -0.04, brassMat, false, false);
   antenna.rotation.z = -0.24;
+  const radioHitBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.48, 0.42, 0.34),
+    zoomHitMat,
+  );
+  tracker.geometries.push(radioHitBox.geometry);
+  radioHitBox.position.set(0, 0.16, 0.04);
+  radioGroup.add(radioHitBox);
   tvConsole.add(radioGroup);
 
   // Mini brass photo frame + tiny ceramic candle (properly scaled flame!) on right edge
@@ -877,6 +898,7 @@ export function buildLivingRoomDetails(
 
   // Twin gleaming brass ringer bells + center striker hammer
   const bellGeo = tracker.trackGeometry(new THREE.CylinderGeometry(0.048, 0.082, 0.068, 12));
+  const bellGroups: THREE.Group[] = [];
   for (const side of [-1, 1]) {
     const bellGroup = new THREE.Group();
     bellGroup.position.set(side * 0.145, 0.285, 0.025);
@@ -887,9 +909,56 @@ export function buildLivingRoomDetails(
     bellGroup.add(dome);
     addBlock(bellGroup, 0.028, 0.028, 0.028, 0, 0.044, 0, darkIronMat, false, false);
     phoneBody.add(bellGroup);
+    bellGroups.push(bellGroup);
   }
-  addBlock(phoneBody, 0.018, 0.055, 0.018, 0, 0.285, 0.03, darkIronMat, false, false);
-  addBlock(phoneBody, 0.034, 0.034, 0.034, 0, 0.312, 0.035, brassMat, false, false);
+  const strikerHammer = addBlock(phoneBody, 0.018, 0.055, 0.018, 0, 0.285, 0.03, darkIronMat, false, false);
+  const strikerHead = addBlock(phoneBody, 0.034, 0.034, 0.034, 0, 0.312, 0.035, brassMat, false, false);
+
+  // Expanding 3D ringing sound waves radiating straight from the twin brass bells
+  const phoneWaveGroup = new THREE.Group();
+  phoneWaveGroup.position.set(0, 0.305, 0.045);
+  phoneWaveGroup.visible = false;
+  const phoneRingHaloGeo = tracker.trackGeometry(new THREE.RingGeometry(0.22, 0.255, 16));
+  const phoneRingWaves: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number }[] = [];
+  for (let i = 0; i < 2; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: i === 0 ? '#f4b41b' : '#b93524',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    tracker.materials.push(mat);
+    const ringMesh = new THREE.Mesh(phoneRingHaloGeo, mat);
+    phoneWaveGroup.add(ringMesh);
+    phoneRingWaves.push({ mesh: ringMesh, mat, phase: i * 0.5 });
+  }
+  const waveBarMat = new THREE.MeshBasicMaterial({
+    color: '#f4b41b',
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  tracker.materials.push(waveBarMat);
+  const waveBarGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.03, 0.11, 0.02));
+  const leftWaveBars: THREE.Mesh[] = [];
+  const rightWaveBars: THREE.Mesh[] = [];
+  for (let i = 0; i < 2; i++) {
+    const lBar = new THREE.Mesh(waveBarGeo, waveBarMat);
+    lBar.position.set(-0.31 - i * 0.09, 0.02 + i * 0.04, 0.02);
+    lBar.rotation.z = 0.28 + i * 0.14;
+    phoneWaveGroup.add(lBar);
+    leftWaveBars.push(lBar);
+
+    const rBar = new THREE.Mesh(waveBarGeo, waveBarMat);
+    rBar.position.set(0.31 + i * 0.09, 0.02 + i * 0.04, 0.02);
+    rBar.rotation.z = -0.28 - i * 0.14;
+    phoneWaveGroup.add(rBar);
+    rightWaveBars.push(rBar);
+  }
+  phoneGroup.add(phoneWaveGroup);
 
   // Tall brass cradle forks holding the wide curved handset
   for (const side of [-1, 1]) {
@@ -955,10 +1024,78 @@ export function buildLivingRoomDetails(
   };
   syncClock();
 
-  const update = (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => {
+  const update = (
+    elapsedSec: number,
+    lightsOff: boolean,
+    reducedMotion: boolean,
+    state?: LivingRoomDetailsState,
+  ) => {
     syncClock();
     tvScreenCtrl.update(elapsedSec, lightsOff, reducedMotion);
     tvBiasLight.intensity = lightsOff ? 0.62 : 0.24;
+
+    const phoneRinging = Boolean(state?.phoneRinging);
+    const phoneRingingActive = Boolean(state?.phoneRingingActive);
+    if ((phoneRinging || phoneRingingActive) && !reducedMotion) {
+      const burst = phoneRingingActive || Math.sin(elapsedSec * 3.1) > -0.25;
+      if (burst) {
+        const shakeAmt = phoneRingingActive ? 0.09 : 0.05;
+        const hopAmt = phoneRingingActive ? 0.022 : 0.012;
+        phoneBody.rotation.z = Math.sin(elapsedSec * 56) * shakeAmt;
+        phoneBody.position.y = 0.028 + Math.abs(Math.sin(elapsedSec * 36)) * hopAmt;
+        const bellTilt = Math.sin(elapsedSec * 64) * (phoneRingingActive ? 0.16 : 0.08);
+        if (bellGroups[0]) bellGroups[0].rotation.z = bellTilt;
+        if (bellGroups[1]) bellGroups[1].rotation.z = -bellTilt;
+        strikerHammer.rotation.z = Math.sin(elapsedSec * 72) * (phoneRingingActive ? 0.42 : 0.22);
+        strikerHead.position.x = Math.sin(elapsedSec * 72) * (phoneRingingActive ? 0.045 : 0.022);
+      } else {
+        phoneBody.rotation.z = 0;
+        phoneBody.position.y = 0.028;
+        if (bellGroups[0]) bellGroups[0].rotation.z = 0;
+        if (bellGroups[1]) bellGroups[1].rotation.z = 0;
+        strikerHammer.rotation.z = 0;
+        strikerHead.position.x = 0;
+      }
+
+      phoneWaveGroup.visible = true;
+      const waveSpeed = phoneRingingActive ? 1.55 : 0.85;
+      const peakOpacity = phoneRingingActive ? 0.88 : 0.45;
+      for (const wave of phoneRingWaves) {
+        const t = (elapsedSec * waveSpeed + wave.phase) % 1;
+        const scale = 0.72 + t * 1.45;
+        wave.mesh.scale.set(scale, scale, 1);
+        wave.mat.opacity = (1 - t) * peakOpacity;
+      }
+      const barPulse = burst ? (phoneRingingActive ? 0.92 : 0.58) : 0.15;
+      waveBarMat.opacity = barPulse;
+      for (let i = 0; i < leftWaveBars.length; i++) {
+        const waveOff = Math.sin(elapsedSec * (phoneRingingActive ? 22 : 10) - i * 1.4) * 0.035;
+        leftWaveBars[i].position.x = -0.31 - i * 0.095 - Math.abs(waveOff);
+        leftWaveBars[i].scale.y = 0.8 + (i === 0 ? 0.35 : 0.55) * Math.abs(Math.sin(elapsedSec * 14 + i));
+        rightWaveBars[i].position.x = 0.31 + i * 0.095 + Math.abs(waveOff);
+        rightWaveBars[i].scale.y = leftWaveBars[i].scale.y;
+      }
+    } else {
+      phoneBody.rotation.z = 0;
+      phoneBody.position.y = 0.028;
+      if (bellGroups[0]) bellGroups[0].rotation.z = 0;
+      if (bellGroups[1]) bellGroups[1].rotation.z = 0;
+      strikerHammer.rotation.z = 0;
+      strikerHead.position.x = 0;
+      phoneWaveGroup.visible = false;
+    }
+
+    const radioPlaying = Boolean(state?.radioPlaying);
+    if (radioPlaying && !reducedMotion) {
+      const pulse = Math.abs(Math.sin(elapsedSec * 7.5));
+      radioGroup.position.y = 0.59 + pulse * 0.009;
+      radioGroup.scale.set(1 + pulse * 0.025, 1 + pulse * 0.03, 1 + pulse * 0.025);
+      antenna.rotation.z = -0.24 + Math.sin(elapsedSec * 10.5) * 0.05;
+    } else {
+      radioGroup.position.y = 0.59;
+      radioGroup.scale.set(1, 1, 1);
+      antenna.rotation.z = -0.24;
+    }
 
     if (reducedMotion) {
       candleFlame.scale.set(flameBaseW, flameBaseH, flameBaseD);
@@ -976,5 +1113,13 @@ export function buildLivingRoomDetails(
     chimeGroup.rotation.z = Math.sin(elapsedSec * 1.4) * 0.022;
   };
 
-  return { update, phoneHitBox, tvHitBox, wallArtHitBox };
+  return {
+    update,
+    setTvSlideshow: tvScreenCtrl.setSlideshow,
+    disposeTvSlideshow: tvScreenCtrl.dispose,
+    phoneHitBox,
+    tvHitBox,
+    radioHitBox,
+    wallArtHitBox,
+  };
 }

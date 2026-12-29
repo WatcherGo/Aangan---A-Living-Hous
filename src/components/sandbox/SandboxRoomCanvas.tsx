@@ -17,7 +17,7 @@ import {
   RoomCharacter,
   RoomColorOverrides,
 } from '../../types/family';
-import { ItemSpot, PlacedRoomItem } from '../../types/itemCapture';
+import { ItemSpot, PlacedRoomItem, ShelfObjectKind } from '../../types/itemCapture';
 import {
   DEFAULT_HOUSE_PET,
   EnergyStyle,
@@ -29,6 +29,7 @@ import { buildVoxelHuman, VoxelHumanRefs } from './voxel/voxelHumanBuilder';
 import { buildVoxelItemMesh } from './voxel/voxelItemBuilder';
 import {
   buildFlatShelfCutoutMesh,
+  buildShelfKeepsakeMesh,
   buildWallFramePhotoMesh,
 } from './voxel/voxelMemoryMeshes';
 import { buildModelGroup } from './voxel/voxelModelBuilder';
@@ -41,6 +42,7 @@ import {
   releaseAndDisposeRenderer,
 } from './voxel/voxelMaterials';
 import { clampDeltaTime, shortestAngleDiff } from './voxel/voxelMath';
+import { TvSlideEntry } from './voxel/voxelTvScreen';
 import {
   createMultiPetSimulation,
   MultiPetActionType,
@@ -54,6 +56,7 @@ import {
 } from './voxel/voxelDisplayShelf';
 import { clampToOpenFloor, FLOOR_TOP_Y, getFloorHeightAt } from './voxel/voxelRoomBounds';
 import { buildVoxelRoom } from './voxel/voxelRoomBuilder';
+import { CourtyardBackdrop, CourtyardMood } from './CourtyardBackdrop';
 
 export type QuirkId = 'head_tilt' | 'happy_spin' | 'tail_wag' | 'quick_bounce';
 export type WeatherMode = 'clear' | 'rain' | 'night';
@@ -80,6 +83,7 @@ export interface TourRect {
 
 export interface RoomTourTargets {
   character: TourRect | null;
+  pet: TourRect | null;
   telephone: TourRect | null;
 }
 
@@ -122,6 +126,16 @@ interface SandboxRoomCanvasProps {
   onPlaceOnFloor?: (x: number, y: number, z: number, slotId?: string) => void;
   onSelectPlacedItem?: (itemId: string) => void;
   onFocusChange?: (label: string | null) => void;
+  phoneHasUnheard?: boolean;
+  phoneRingingActive?: boolean;
+  phoneHintElementRef?: React.MutableRefObject<HTMLElement | null>;
+  tvSlides?: TvSlideEntry[];
+  tvSlideshowActive?: boolean;
+  onToggleTvSlideshow?: () => void;
+  tvHintElementRef?: React.MutableRefObject<HTMLButtonElement | null>;
+  radioPlaying?: boolean;
+  onToggleRadio?: () => void;
+  radioHintElementRef?: React.MutableRefObject<HTMLButtonElement | null>;
   tourPaused?: boolean;
   tourTargetsActive?: boolean;
   onTourTargetsChange?: (targets: RoomTourTargets) => void;
@@ -231,6 +245,27 @@ function getDayPeriod(): DayPeriod {
   return 'night';
 }
 
+function resolveCourtyardMood(
+  timeLighting: PetSandboxCustomization['house']['timeLighting'],
+  windowWeather: PetSandboxCustomization['house']['windowWeather'],
+): CourtyardMood {
+  const activePeriod: DayPeriod =
+    timeLighting === 'auto'
+      ? getDayPeriod()
+      : timeLighting === 'day'
+        ? 'afternoon'
+        : timeLighting;
+  const weather: WeatherMode =
+    windowWeather === 'auto'
+      ? activePeriod === 'night'
+        ? 'night'
+        : 'clear'
+      : windowWeather;
+  if (weather === 'rain') return 'rain';
+  if (weather === 'night') return 'night';
+  return activePeriod;
+}
+
 export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   roomKey = 'living-room',
   showPet = true,
@@ -264,6 +299,16 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   onPlaceOnFloor,
   onSelectPlacedItem,
   onFocusChange,
+  phoneHasUnheard = false,
+  phoneRingingActive = false,
+  phoneHintElementRef,
+  tvSlides = [],
+  tvSlideshowActive = false,
+  onToggleTvSlideshow,
+  tvHintElementRef,
+  radioPlaying = false,
+  onToggleRadio,
+  radioHintElementRef,
   tourPaused = false,
   tourTargetsActive = false,
   onTourTargetsChange,
@@ -272,6 +317,21 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [backdropMood, setBackdropMood] = useState<CourtyardMood>(() =>
+    resolveCourtyardMood(
+      customization.house.timeLighting,
+      customization.house.windowWeather,
+    ),
+  );
+
+  useEffect(() => {
+    setBackdropMood(
+      resolveCourtyardMood(
+        customization.house.timeLighting,
+        customization.house.windowWeather,
+      ),
+    );
+  }, [customization.house.timeLighting, customization.house.windowWeather]);
 
   const roomColorKey = roomColorOverrides
     ? [
@@ -392,6 +452,43 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   const nameElementsRefRef = useRef(nameElementsRef);
   nameElementsRefRef.current = nameElementsRef;
 
+  const phoneHasUnheardRef = useRef(phoneHasUnheard);
+  phoneHasUnheardRef.current = phoneHasUnheard;
+
+  const phoneRingingActiveRef = useRef(phoneRingingActive);
+  phoneRingingActiveRef.current = phoneRingingActive;
+
+  const phoneHintElementRefRef = useRef(phoneHintElementRef);
+  phoneHintElementRefRef.current = phoneHintElementRef;
+
+  const tvSlidesRef = useRef<TvSlideEntry[]>(tvSlides);
+  tvSlidesRef.current = tvSlides;
+
+  const tvSlideshowActiveRef = useRef<boolean>(tvSlideshowActive);
+  tvSlideshowActiveRef.current = tvSlideshowActive;
+
+  const onToggleTvSlideshowRef = useRef(onToggleTvSlideshow);
+  onToggleTvSlideshowRef.current = onToggleTvSlideshow;
+
+  const tvHintElementRefRef = useRef(tvHintElementRef);
+  tvHintElementRefRef.current = tvHintElementRef;
+
+  const radioPlayingRef = useRef<boolean>(radioPlaying);
+  radioPlayingRef.current = radioPlaying;
+
+  const onToggleRadioRef = useRef(onToggleRadio);
+  onToggleRadioRef.current = onToggleRadio;
+
+  const radioHintElementRefRef = useRef(radioHintElementRef);
+  radioHintElementRefRef.current = radioHintElementRef;
+
+  const syncTvSlideshowRef = useRef<((active: boolean, slides: TvSlideEntry[]) => void) | null>(
+    null,
+  );
+  useEffect(() => {
+    syncTvSlideshowRef.current?.(tvSlideshowActive, tvSlides);
+  }, [tvSlideshowActive, tvSlides]);
+
   const onOpenPhoneRef = useRef(onOpenPhone);
   onOpenPhoneRef.current = onOpenPhone;
 
@@ -460,6 +557,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
+        alpha: true,
         antialias: !isSoftwareGl,
         powerPreference: isPhone ? 'default' : 'high-performance',
       });
@@ -477,6 +575,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const initH = Math.max(container.clientHeight, 1);
     renderer.setPixelRatio(getTargetPixelRatio(isSoftwareGl, isPhone));
     renderer.setSize(initW, initH);
+    renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -521,7 +620,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       onViewportUnavailableChangeRef.current?.(true);
     };
 
-    // Scene, Horizon Fog & Studio Environment
+    // Scene & Studio Environment (transparent canvas so courtyard backdrop shows behind)
     const scene = new THREE.Scene();
     const initialCustom = customizationRef.current;
     const initialPeriod: DayPeriod =
@@ -537,13 +636,14 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           : 'clear'
         : initialCustom.house.windowWeather;
     let lastReportedWeather: WeatherMode = weatherMode;
+    let lastReportedMood: CourtyardMood =
+      weatherMode === 'rain' ? 'rain' : weatherMode === 'night' ? 'night' : initialPeriod;
     onWeatherRef.current?.(weatherMode);
+    setBackdropMood(lastReportedMood);
 
     const initialPreset = DAY_PRESETS[initialPeriod];
-    const bgColor = new THREE.Color(initialPreset.bg);
-    scene.background = bgColor;
-    const fog = new THREE.Fog(initialPreset.bg, 15, 36);
-    scene.fog = fog;
+    scene.background = null;
+    scene.fog = null;
 
     let pmremGenerator = new THREE.PMREMGenerator(renderer);
     const buildRoomEnv = (pmrem: THREE.PMREMGenerator) => {
@@ -892,13 +992,27 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       syncAvatarFocus(true);
     }
 
+    const syncTvSlideshow = (active: boolean, slides: TvSlideEntry[]) => {
+      room.setTvSlideshow?.(active, slides);
+    };
+    syncTvSlideshowRef.current = syncTvSlideshow;
+    if (tvSlideshowActiveRef.current) {
+      syncTvSlideshow(true, tvSlidesRef.current);
+    }
+
     // Dedicated group for user-placed items (real wall photos, flat shelf cutouts, and legacy floor items)
     let itemsDisposed = false;
     const placedItemsGroup = new THREE.Group();
     scene.add(placedItemsGroup);
     const builtItemsMap = new Map<
       string,
-      { object: THREE.Object3D; pngDataUrl: string; spot: ItemSpot; dispose: () => void }
+      {
+        object: THREE.Object3D;
+        pngDataUrl: string;
+        spot: ItemSpot;
+        shelfObjectKind?: ShelfObjectKind;
+        dispose: () => void;
+      }
     >();
     const pendingItemIds = new Set<string>();
 
@@ -917,13 +1031,34 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       for (const item of items) {
         const existing = builtItemsMap.get(item.id);
         if (existing) {
-          if (existing.pngDataUrl === item.pngDataUrl && existing.spot === item.spot) {
+          if (
+            existing.pngDataUrl === item.pngDataUrl &&
+            existing.spot === item.spot &&
+            existing.shelfObjectKind === item.shelfObjectKind
+          ) {
             existing.object.position.set(item.x, item.y, item.z);
             continue;
           }
           placedItemsGroup.remove(existing.object);
           existing.dispose();
           builtItemsMap.delete(item.id);
+        }
+        if (item.spot === 'shelf' && item.shelfObjectKind) {
+          try {
+            const built = buildShelfKeepsakeMesh(item.shelfObjectKind);
+            built.object.userData.placedItemId = item.id;
+            built.object.position.set(item.x, item.y, item.z);
+            placedItemsGroup.add(built.object);
+            builtItemsMap.set(item.id, {
+              ...built,
+              pngDataUrl: item.pngDataUrl,
+              spot: item.spot,
+              shelfObjectKind: item.shelfObjectKind,
+            });
+          } catch (err) {
+            console.warn('[shelf-item] failed to build:', err instanceof Error ? err.message : err);
+          }
+          continue;
         }
         if (
           item.spot !== 'wall' &&
@@ -999,7 +1134,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     }
 
     // Pre-allocated math helpers
-    const targetBgColor = new THREE.Color();
     const targetSkyColor = new THREE.Color();
     const targetBeamColor = new THREE.Color();
     const targetDirColor = new THREE.Color();
@@ -1044,6 +1178,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const tourBox = new THREE.Box3();
     const tourCornerVec = new THREE.Vector3();
     let lastEmittedTourCharacter: TourRect | null = null;
+    let lastEmittedTourPet: TourRect | null = null;
     let lastEmittedTourTelephone: TourRect | null = null;
     let hadTourTargetsActive = false;
 
@@ -1203,6 +1338,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       }
       if (room.tvHitBox) {
         propTargets.push(room.tvHitBox);
+      }
+      if (room.radioHitBox) {
+        propTargets.push(room.radioHitBox);
       }
       if (room.wallArtHitBox) {
         propTargets.push(room.wallArtHitBox);
@@ -1400,15 +1538,32 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         return;
       }
 
-      // 3c. Smart TV (Living Room) -> smooth zoom straight onto the TV
+      // 3c. Smart TV (Living Room) -> toggle 4-second memory photo slideshow & smooth zoom
       if (room.tvHitBox && closestHit.object === room.tvHitBox) {
         lastRoomTapAt = nowTap;
-        zoomToObject(
-          'TV',
-          new THREE.Vector3(0.52, 1.48, -3.02),
-          new THREE.Vector3(0.52, 1.56, 0.35),
-        );
-        emitStatus('TV');
+        const willStart = !tvSlideshowActiveRef.current;
+        onToggleTvSlideshowRef.current?.();
+        if (willStart) {
+          zoomToObject(
+            'TV',
+            new THREE.Vector3(0.52, 1.48, -3.02),
+            new THREE.Vector3(0.52, 1.56, 0.35),
+          );
+          emitStatus('TV SLIDESHOW');
+        } else {
+          if (objectFocused) {
+            triggerCameraReset();
+          }
+          emitStatus('TV');
+        }
+        return;
+      }
+
+      // 3c-2. Tabletop Radio (Living Room, near TV) -> toggle sequential saved/demo voice clips
+      if (room.radioHitBox && closestHit.object === room.radioHitBox) {
+        lastRoomTapAt = nowTap;
+        onToggleRadioRef.current?.();
+        emitStatus('RADIO');
         return;
       }
 
@@ -1573,45 +1728,34 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         syncRoomCharacters(roomCharactersRef.current, rugVisible);
       }
 
-      if (room.setShelfPlacementHighlight || room.setShelfEmptyFillers) {
+      if (room.setShelfPlacementHighlight) {
         const showShelfSlots =
           placementActiveRef.current && placementSpotRef.current === 'shelf';
         const occupiedKeys = new Set<string>();
-        const occupiedSlotIds = new Set<string>();
-        if (showShelfSlots || isDemoRef.current) {
+        if (showShelfSlots) {
           for (const item of placedItemsRef.current) {
             if (item.spot !== 'shelf') continue;
             occupiedKeys.add(makeShelfSlotKey(item.x, item.y, item.z));
-            if (item.slotId) {
-              occupiedSlotIds.add(item.slotId);
-              if (room.shelfSlots) {
-                const matchedSlot = room.shelfSlots.find((slot) => slot.id === item.slotId);
-                if (matchedSlot) {
-                  occupiedKeys.add(matchedSlot.key);
-                }
+            if (item.slotId && room.shelfSlots) {
+              const matchedSlot = room.shelfSlots.find((slot) => slot.id === item.slotId);
+              if (matchedSlot) {
+                occupiedKeys.add(matchedSlot.key);
               }
             }
           }
         }
-        room.setShelfPlacementHighlight?.(showShelfSlots, occupiedKeys);
-        room.setShelfEmptyFillers?.(
-          isDemoRef.current && !showShelfSlots,
-          occupiedKeys,
-          occupiedSlotIds,
-        );
+        room.setShelfPlacementHighlight(showShelfSlots, occupiedKeys);
 
-        if (room.setShelfPlacementHighlight) {
-          if (showShelfSlots && !lastShelfPlacementZoom) {
-            lastShelfPlacementZoom = true;
-            zoomToObject(
-              'SHELF',
-              new THREE.Vector3(SHELF_ORIGIN_X, SHELF_FOCUS_Y, SHELF_ORIGIN_Z),
-              new THREE.Vector3(SHELF_ORIGIN_X, 1.5, 1.45),
-            );
-          } else if (!showShelfSlots && lastShelfPlacementZoom) {
-            lastShelfPlacementZoom = false;
-            triggerCameraReset();
-          }
+        if (showShelfSlots && !lastShelfPlacementZoom) {
+          lastShelfPlacementZoom = true;
+          zoomToObject(
+            'SHELF',
+            new THREE.Vector3(SHELF_ORIGIN_X, SHELF_FOCUS_Y, SHELF_ORIGIN_Z),
+            new THREE.Vector3(SHELF_ORIGIN_X, 1.5, 1.45),
+          );
+        } else if (!showShelfSlots && lastShelfPlacementZoom) {
+          lastShelfPlacementZoom = false;
+          triggerCameraReset();
         }
       }
 
@@ -1636,6 +1780,13 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         onWeatherRef.current?.(weatherMode);
       }
 
+      const nextMood: CourtyardMood =
+        weatherMode === 'rain' ? 'rain' : weatherMode === 'night' ? 'night' : activePeriod;
+      if (nextMood !== lastReportedMood) {
+        lastReportedMood = nextMood;
+        setBackdropMood(nextMood);
+      }
+
       const activeDayPreset =
         weatherMode === 'rain'
           ? RAIN_PRESET
@@ -1644,7 +1795,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
             : DAY_PRESETS[activePeriod];
       const lightDamp = Math.min(1, dt * 4.5);
 
-      targetBgColor.set(activeDayPreset.bg);
       targetSkyColor.set(
         weatherMode === 'night' ? DAY_PRESETS.night.sky : activeDayPreset.sky,
       );
@@ -1654,8 +1804,6 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       targetHemiGround.set(activeDayPreset.hemiGround);
       targetDirPos.set(...activeDayPreset.dirPos);
 
-      bgColor.lerp(targetBgColor, lightDamp);
-      fog.color.copy(bgColor);
       room.skyMaterial.color.lerp(targetSkyColor, lightDamp);
       room.windowBeamMaterial.color.lerp(targetBeamColor, lightDamp);
       room.windowBeamMaterial.opacity +=
@@ -1699,8 +1847,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         const cloud = room.cloudGroups[i];
         cloud.visible = !showNightSky;
         if (!reducedMotion && cloud.visible) {
-          cloud.position.z += (0.18 + i * 0.06) * dt;
-          if (cloud.position.z > 2.4) cloud.position.z = -2.4;
+          cloud.position.z += (0.14 + i * 0.04) * dt;
+          if (cloud.position.z > 0.85) cloud.position.z = -0.85;
         }
       }
       if (showNightSky && !reducedMotion) {
@@ -1720,7 +1868,11 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         room.plantLeavesGroup.rotation.set(0, 0, 0);
       }
 
-      room.updateDetails?.(elapsed, false, reducedMotion);
+      room.updateDetails?.(elapsed, false, reducedMotion, {
+        phoneRinging: phoneHasUnheardRef.current,
+        phoneRingingActive: phoneRingingActiveRef.current,
+        radioPlaying: radioPlayingRef.current,
+      });
 
       // Update all human characters located in this room + idle separation
       const activeHumans: HumanActor[] = [];
@@ -1906,27 +2058,35 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           }
         }
         const nextCharRect = tourActor ? projectTourBox(tourActor.rig.hitBox, 10) : null;
+        const petHitBoxes = multiPetSim ? multiPetSim.getActiveHitBoxes() : [];
+        const firstPetHitBox = petHitBoxes.length > 0 ? petHitBoxes[0].hitBox : null;
+        const nextPetRect = firstPetHitBox ? projectTourBox(firstPetHitBox, 10) : null;
         const nextPhoneRect = room.phoneHitBox
           ? projectTourBox(room.phoneHitBox, 10)
           : null;
 
         if (
           rectChanged(nextCharRect, lastEmittedTourCharacter) ||
+          rectChanged(nextPetRect, lastEmittedTourPet) ||
           rectChanged(nextPhoneRect, lastEmittedTourTelephone)
         ) {
           lastEmittedTourCharacter = nextCharRect;
+          lastEmittedTourPet = nextPetRect;
           lastEmittedTourTelephone = nextPhoneRect;
           onTourTargetsChangeRef.current?.({
             character: nextCharRect,
+            pet: nextPetRect,
             telephone: nextPhoneRect,
           });
         }
       } else if (hadTourTargetsActive) {
         hadTourTargetsActive = false;
         lastEmittedTourCharacter = null;
+        lastEmittedTourPet = null;
         lastEmittedTourTelephone = null;
         onTourTargetsChangeRef.current?.({
           character: null,
+          pet: null,
           telephone: null,
         });
       }
@@ -2003,6 +2163,64 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         }
       }
 
+      const phoneHintEl = phoneHintElementRefRef.current?.current;
+      if (phoneHintEl) {
+        if (!room.phoneHitBox || avatarFocusRef.current || viewW <= 0 || viewH <= 0) {
+          phoneHintEl.style.visibility = 'hidden';
+        } else {
+          room.phoneHitBox.getWorldPosition(bubbleProjVec);
+          bubbleProjVec.y += 0.36;
+          bubbleProjVec.project(camera);
+          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
+            phoneHintEl.style.visibility = 'hidden';
+          } else {
+            const px = Math.max(20, Math.min(viewW - 20, (bubbleProjVec.x * 0.5 + 0.5) * viewW));
+            const py = Math.max(66, Math.min(viewH - 18, (-bubbleProjVec.y * 0.5 + 0.5) * viewH));
+            phoneHintEl.style.visibility = 'visible';
+            phoneHintEl.style.transform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0) translate(-50%, -100%)`;
+          }
+        }
+      }
+
+      const tvHintEl = tvHintElementRefRef.current?.current;
+      if (tvHintEl) {
+        if (!room.tvHitBox || avatarFocusRef.current || viewW <= 0 || viewH <= 0) {
+          tvHintEl.style.visibility = 'hidden';
+        } else {
+          room.tvHitBox.getWorldPosition(bubbleProjVec);
+          bubbleProjVec.x += 0.72;
+          bubbleProjVec.y += 0.44;
+          bubbleProjVec.project(camera);
+          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
+            tvHintEl.style.visibility = 'hidden';
+          } else {
+            const tx = Math.max(20, Math.min(viewW - 20, (bubbleProjVec.x * 0.5 + 0.5) * viewW));
+            const ty = Math.max(66, Math.min(viewH - 18, (-bubbleProjVec.y * 0.5 + 0.5) * viewH));
+            tvHintEl.style.visibility = 'visible';
+            tvHintEl.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0) translate(-50%, -100%)`;
+          }
+        }
+      }
+
+      const radioHintEl = radioHintElementRefRef.current?.current;
+      if (radioHintEl) {
+        if (!room.radioHitBox || avatarFocusRef.current || viewW <= 0 || viewH <= 0) {
+          radioHintEl.style.visibility = 'hidden';
+        } else {
+          room.radioHitBox.getWorldPosition(bubbleProjVec);
+          bubbleProjVec.y += 0.3;
+          bubbleProjVec.project(camera);
+          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
+            radioHintEl.style.visibility = 'hidden';
+          } else {
+            const rx = Math.max(20, Math.min(viewW - 20, (bubbleProjVec.x * 0.5 + 0.5) * viewW));
+            const ry = Math.max(66, Math.min(viewH - 18, (-bubbleProjVec.y * 0.5 + 0.5) * viewH));
+            radioHintEl.style.visibility = 'visible';
+            radioHintEl.style.transform = `translate3d(${Math.round(rx)}px, ${Math.round(ry)}px, 0) translate(-50%, -100%)`;
+          }
+        }
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -2059,6 +2277,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       syncPlacedItemsRef.current = null;
       syncHumanAvatarRef.current = null;
       syncAvatarFocusRef.current = null;
+      syncTvSlideshowRef.current = null;
+      room.disposeTvSlideshow?.();
       humanActors.clear();
       editorPreviewHuman = null;
       for (const built of builtItemsMap.values()) {
@@ -2077,7 +2297,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   }, [roomKey, showPet, roomColorKey]);
 
   return (
-    <div ref={mountRef} className="w-full h-full relative overflow-hidden bg-[#1b2133]">
+    <div className="w-full h-full relative overflow-hidden isolate">
+      <CourtyardBackdrop mood={backdropMood} />
+      <div ref={mountRef} className="relative w-full h-full" />
       {contextLost && (
         <div
           role="alert"

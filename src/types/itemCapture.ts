@@ -44,6 +44,17 @@ export interface ItemModelResponse {
 
 export type FrameSlotId = 'frame_left' | 'frame_right';
 
+export type ShelfObjectKind =
+  | 'trophy'
+  | 'radio'
+  | 'books'
+  | 'diya'
+  | 'vase'
+  | 'chai'
+  | 'clock'
+  | 'plant'
+  | 'tray';
+
 export interface ItemVoiceStory {
   transcript: string;
   languageCode: string;
@@ -58,6 +69,7 @@ export interface PlacedRoomItem {
   spot: ItemSpot;
   slotId?: string;
   pngDataUrl: string;
+  shelfObjectKind?: ShelfObjectKind;
   modelParts?: VoxelModelPart[];
   story?: ItemVoiceStory;
   voiceAudioUrl?: string | null;

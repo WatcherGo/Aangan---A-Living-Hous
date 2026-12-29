@@ -1,18 +1,31 @@
 import * as THREE from 'three';
 import { VoxelResourceTracker } from './voxelMaterials';
 
+export interface TvSlideEntry {
+  id: string;
+  title: string;
+  imageUrl: string;
+}
+
 export interface TvScreenController {
   texture: THREE.CanvasTexture;
   material: THREE.MeshStandardMaterial;
+  setSlideshow: (active: boolean, slides: TvSlideEntry[]) => void;
   update: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
+  dispose: () => void;
 }
 
-const SCREEN_W = 96;
-const SCREEN_H = 54;
+const PIXEL_W = 96;
+const PIXEL_H = 54;
+const PIXEL_SCALE = 3;
+const SCREEN_W = PIXEL_W * PIXEL_SCALE; // 288
+const SCREEN_H = PIXEL_H * PIXEL_SCALE; // 162
+const SLIDE_DURATION_SEC = 4;
 
 /**
  * Generates a crisp pixel-art scenic sunset/coastal evening TV screen texture
- * with subtle low-frequency cloud drift and water shimmer animations.
+ * with an optional 4-second memory-photo slideshow mode that reuses a single
+ * CanvasTexture and disposes temporary images immediately after painting.
  */
 export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenController {
   const canvas = document.createElement('canvas');
@@ -56,13 +69,33 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     [88, 9, 3.1],
   ];
 
-  const drawFrame = (t: number) => {
+  let disposed = false;
+  let slideshowActive = false;
+  let slides: TvSlideEntry[] = [];
+  let slideIndex = 0;
+  let slideStartedAtSec = -1;
+  let lastElapsedSec = 0;
+  let lastDraw = -1;
+  let loadToken = 0;
+  let pendingImg: HTMLImageElement | null = null;
+
+  const releasePendingImg = () => {
+    if (!pendingImg) return;
+    pendingImg.onload = null;
+    pendingImg.onerror = null;
+    pendingImg.src = '';
+    pendingImg = null;
+  };
+
+  const drawSunsetFrame = (t: number) => {
     if (!ctx) return;
+    ctx.save();
+    ctx.scale(PIXEL_SCALE, PIXEL_SCALE);
 
     // 1. Stepped pixel sky bands
     for (const band of skyBands) {
       ctx.fillStyle = band.color;
-      ctx.fillRect(0, band.y, SCREEN_W, band.h);
+      ctx.fillRect(0, band.y, PIXEL_W, band.h);
     }
 
     // 2. Twinkling evening stars in upper sky
@@ -73,14 +106,14 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     }
 
     // 3. Gently drifting flat pixel clouds
-    const cloudOffsetA = Math.floor(t * 1.4) % (SCREEN_W + 24);
-    const cxA = ((cloudOffsetA - 18) + (SCREEN_W + 24)) % (SCREEN_W + 24) - 18;
+    const cloudOffsetA = Math.floor(t * 1.4) % (PIXEL_W + 24);
+    const cxA = ((cloudOffsetA - 18) + (PIXEL_W + 24)) % (PIXEL_W + 24) - 18;
     ctx.fillStyle = '#E89B74';
     ctx.fillRect(cxA, 15, 16, 2);
     ctx.fillRect(cxA + 3, 13, 10, 2);
 
-    const cloudOffsetB = Math.floor(t * 0.9 + 46) % (SCREEN_W + 20);
-    const cxB = ((cloudOffsetB - 14) + (SCREEN_W + 20)) % (SCREEN_W + 20) - 14;
+    const cloudOffsetB = Math.floor(t * 0.9 + 46) % (PIXEL_W + 20);
+    const cxB = ((cloudOffsetB - 14) + (PIXEL_W + 20)) % (PIXEL_W + 20) - 14;
     ctx.fillStyle = '#F5BA78';
     ctx.fillRect(cxB, 21, 13, 2);
     ctx.fillRect(cxB + 2, 19, 8, 2);
@@ -110,11 +143,11 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
 
     // 6. Calm evening water surface
     ctx.fillStyle = '#1E2C47';
-    ctx.fillRect(0, 36, SCREEN_W, 18);
+    ctx.fillRect(0, 36, PIXEL_W, 18);
     ctx.fillStyle = '#2E4368';
-    ctx.fillRect(0, 36, SCREEN_W, 5);
+    ctx.fillRect(0, 36, PIXEL_W, 5);
     ctx.fillStyle = '#253759';
-    ctx.fillRect(0, 41, SCREEN_W, 6);
+    ctx.fillRect(0, 41, PIXEL_W, 6);
 
     // 7. Shimmering sun reflection bars across the water
     const shimmerRows = [
@@ -141,20 +174,180 @@ export function createVoxelTvScreen(tracker: VoxelResourceTracker): TvScreenCont
     ctx.fillStyle = '#EBD9C4';
     ctx.fillRect(28, boatY - 3, 3, 2);
 
+    ctx.restore();
     texture.needsUpdate = true;
   };
 
-  drawFrame(0);
-  let lastDraw = -1;
+  const drawTitleBar = (title: string, index: number, total: number) => {
+    if (!ctx) return;
+    const barH = 30;
+    ctx.fillStyle = 'rgba(22, 20, 17, 0.84)';
+    ctx.fillRect(0, SCREEN_H - barH, SCREEN_W, barH);
+    ctx.fillStyle = '#F4B41B';
+    ctx.fillRect(0, SCREEN_H - barH, SCREEN_W, 2);
 
-  const update = (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => {
-    material.emissiveIntensity = lightsOff ? 0.88 : 0.68;
-    if (reducedMotion) return;
-    if (elapsedSec - lastDraw >= 0.25) {
-      lastDraw = elapsedSec;
-      drawFrame(elapsedSec);
+    const counterText = `${index + 1}/${total}`;
+    ctx.font = 'bold 13px monospace';
+    ctx.textBaseline = 'middle';
+    const counterWidth = ctx.measureText(counterText).width;
+    ctx.fillStyle = '#F4B41B';
+    ctx.fillText(counterText, SCREEN_W - counterWidth - 10, SCREEN_H - barH / 2 + 1);
+
+    const maxTitleW = SCREEN_W - counterWidth - 28;
+    let label = title.trim() || 'Memory';
+    if (ctx.measureText(label).width > maxTitleW) {
+      while (label.length > 1 && ctx.measureText(`${label}…`).width > maxTitleW) {
+        label = label.slice(0, -1);
+      }
+      label = `${label}…`;
+    }
+    ctx.fillStyle = '#F6F2E8';
+    ctx.fillText(label, 10, SCREEN_H - barH / 2 + 1);
+  };
+
+  const drawEmptySlideshow = () => {
+    if (!ctx) return;
+    ctx.fillStyle = '#1D1B18';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    ctx.fillStyle = '#F6F2E8';
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('No memory photos yet', SCREEN_W / 2, SCREEN_H / 2);
+    ctx.textAlign = 'left';
+    texture.needsUpdate = true;
+  };
+
+  const renderSlide = (index: number) => {
+    if (!ctx || disposed) return;
+    if (slides.length === 0) {
+      drawEmptySlideshow();
+      return;
+    }
+
+    const safeIndex = ((index % slides.length) + slides.length) % slides.length;
+    const slide = slides[safeIndex];
+    const token = ++loadToken;
+    releasePendingImg();
+
+    // Paint clean backdrop + title immediately while image loads
+    ctx.fillStyle = '#191714';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    drawTitleBar(slide.title, safeIndex, slides.length);
+    texture.needsUpdate = true;
+
+    const img = new Image();
+    if (/^https?:\/\//i.test(slide.imageUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
+    pendingImg = img;
+
+    img.onload = () => {
+      if (disposed || loadToken !== token) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = '';
+        return;
+      }
+
+      if (ctx) {
+        ctx.fillStyle = '#191714';
+        ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        if (iw > 0 && ih > 0) {
+          const photoAreaH = SCREEN_H - 30;
+          const scale = Math.min(SCREEN_W / iw, photoAreaH / ih);
+          const dw = Math.round(iw * scale);
+          const dh = Math.round(ih * scale);
+          const dx = Math.round((SCREEN_W - dw) / 2);
+          const dy = Math.round((photoAreaH - dh) / 2);
+          ctx.drawImage(img, dx, dy, dw, dh);
+        }
+        drawTitleBar(slide.title, safeIndex, slides.length);
+        texture.needsUpdate = true;
+      }
+
+      // Immediately release decoded HTMLImageElement once painted onto the single reused canvas
+      releasePendingImg();
+    };
+
+    img.onerror = () => {
+      if (loadToken === token) {
+        releasePendingImg();
+      }
+    };
+
+    img.src = slide.imageUrl;
+  };
+
+  const setSlideshow = (active: boolean, nextSlides: TvSlideEntry[]) => {
+    if (disposed) return;
+    const prevSignature = slides.map((s) => `${s.id}:${s.imageUrl}:${s.title}`).join('|');
+    const nextSignature = nextSlides.map((s) => `${s.id}:${s.imageUrl}:${s.title}`).join('|');
+
+    if (!active) {
+      if (slideshowActive) {
+        slideshowActive = false;
+        slides = [];
+        loadToken += 1;
+        releasePendingImg();
+        slideStartedAtSec = -1;
+        lastDraw = lastElapsedSec;
+        drawSunsetFrame(lastElapsedSec);
+      }
+      return;
+    }
+
+    const wasActive = slideshowActive;
+    slideshowActive = true;
+    slides = nextSlides;
+
+    if (!wasActive || prevSignature !== nextSignature) {
+      if (!wasActive) {
+        slideIndex = 0;
+        slideStartedAtSec = lastElapsedSec;
+      } else if (slides.length > 0) {
+        slideIndex = slideIndex % slides.length;
+      }
+      renderSlide(slideIndex);
     }
   };
 
-  return { texture, material, update };
+  drawSunsetFrame(0);
+
+  const update = (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => {
+    if (disposed) return;
+    lastElapsedSec = elapsedSec;
+    material.emissiveIntensity = slideshowActive ? (lightsOff ? 0.85 : 0.78) : lightsOff ? 0.88 : 0.68;
+
+    if (slideshowActive) {
+      if (slideStartedAtSec < 0) {
+        slideStartedAtSec = elapsedSec;
+      }
+      if (slides.length > 1 && elapsedSec - slideStartedAtSec >= SLIDE_DURATION_SEC) {
+        slideStartedAtSec = elapsedSec;
+        slideIndex = (slideIndex + 1) % slides.length;
+        renderSlide(slideIndex);
+      }
+      return;
+    }
+
+    if (reducedMotion) return;
+    if (elapsedSec - lastDraw >= 0.25) {
+      lastDraw = elapsedSec;
+      drawSunsetFrame(elapsedSec);
+    }
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    slideshowActive = false;
+    slides = [];
+    loadToken += 1;
+    releasePendingImg();
+  };
+
+  return { texture, material, setSlideshow, update, dispose };
 }

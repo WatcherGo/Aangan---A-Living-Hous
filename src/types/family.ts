@@ -14,21 +14,37 @@ export type SarvamLanguageCode =
 export interface SarvamLanguageOption {
   code: SarvamLanguageCode;
   label: string;
+  nativeLabel: string;
 }
 
 export const SARVAM_LANGUAGES: SarvamLanguageOption[] = [
-  { code: 'hi-IN', label: 'Hindi' },
-  { code: 'ta-IN', label: 'Tamil' },
-  { code: 'te-IN', label: 'Telugu' },
-  { code: 'kn-IN', label: 'Kannada' },
-  { code: 'ml-IN', label: 'Malayalam' },
-  { code: 'bn-IN', label: 'Bengali' },
-  { code: 'mr-IN', label: 'Marathi' },
-  { code: 'gu-IN', label: 'Gujarati' },
-  { code: 'pa-IN', label: 'Punjabi' },
-  { code: 'od-IN', label: 'Odia' },
-  { code: 'en-IN', label: 'English (India)' },
+  { code: 'hi-IN', label: 'Hindi', nativeLabel: 'हिन्दी' },
+  { code: 'ta-IN', label: 'Tamil', nativeLabel: 'தமிழ்' },
+  { code: 'te-IN', label: 'Telugu', nativeLabel: 'తెలుగు' },
+  { code: 'kn-IN', label: 'Kannada', nativeLabel: 'ಕನ್ನಡ' },
+  { code: 'ml-IN', label: 'Malayalam', nativeLabel: 'മലയാളം' },
+  { code: 'bn-IN', label: 'Bengali', nativeLabel: 'বাংলা' },
+  { code: 'mr-IN', label: 'Marathi', nativeLabel: 'मराठी' },
+  { code: 'gu-IN', label: 'Gujarati', nativeLabel: 'ગુજરાતી' },
+  { code: 'pa-IN', label: 'Punjabi', nativeLabel: 'ਪੰਜਾਬੀ' },
+  { code: 'od-IN', label: 'Odia', nativeLabel: 'ଓଡ଼ିଆ' },
+  { code: 'en-IN', label: 'English (India)', nativeLabel: 'English' },
 ];
+
+export function getSarvamLanguageName(code?: string | null): string | null {
+  if (!code || code === 'unknown' || code === 'auto') return null;
+  const matched = SARVAM_LANGUAGES.find((lang) => lang.code === code);
+  if (!matched) return code;
+  return matched.code === 'en-IN' ? 'English' : matched.label;
+}
+
+export function formatSarvamLanguageBadge(code?: string | null): string | null {
+  if (!code || code === 'unknown' || code === 'auto') return null;
+  const matched = SARVAM_LANGUAGES.find((lang) => lang.code === code);
+  if (!matched) return code;
+  if (matched.code === 'en-IN') return 'English';
+  return `${matched.label} (${matched.nativeLabel})`;
+}
 
 export const LIVING_ROOM_ID = 'living-room';
 

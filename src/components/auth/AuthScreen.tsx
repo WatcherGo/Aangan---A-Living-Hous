@@ -4,7 +4,7 @@ import {
   useSignUpWithUsernamePassword,
 } from '@convex-dev/auth/methods/username-password/react';
 import { ConvexError } from 'convex/values';
-import { KeyRound, LogIn, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, LogIn, UserPlus } from 'lucide-react';
 import { api } from '../../../convex/_generated/api';
 import { I18nKey, I18nVars, useI18n } from '../../i18n/I18nContext';
 
@@ -72,10 +72,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [demoPending, setDemoPending] = useState(false);
 
-  const pending = signInPending || signUpPending || demoPending;
+  const pending = submitting || signInPending || signUpPending || demoPending;
 
   const handleTryDemoClick = async () => {
     if (pending) return;
@@ -87,7 +89,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
         setErrorMsg(err);
       }
     } catch {
-      setErrorMsg('Could not open a live demo house right now. Please try again.');
+      setErrorMsg(t('auth.err.demoFailed'));
     } finally {
       setDemoPending(false);
     }
@@ -95,6 +97,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pending) return;
     setErrorMsg(null);
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -110,28 +113,62 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
       setErrorMsg(t('auth.err.invalidEmail'));
       return;
     }
-    if ([...password].length < 8) {
+    if (/^\s|\s$/u.test(password)) {
+      setErrorMsg(t('auth.err.passwordWhitespace'));
+      return;
+    }
+    const passwordLength = [...password].length;
+    if (passwordLength < 8) {
       setErrorMsg(t('auth.err.passwordTooShort', { min: 8 }));
       return;
     }
-
-    if (mode === 'signup') {
-      const result = await signUp({ username: normalizedEmail, password });
-      if (result.status !== 'complete') {
-        setErrorMsg(extractUserError(result.userError, t));
-      }
+    if (passwordLength > 100) {
+      setErrorMsg(t('auth.err.passwordTooLong', { max: 100 }));
       return;
     }
 
-    const result = await signIn({ username: normalizedEmail, password });
-    if (result.status !== 'complete') {
-      setErrorMsg(extractUserError(result.userError, t));
+    setSubmitting(true);
+    try {
+      const result =
+        mode === 'signup'
+          ? await signUp({ username: normalizedEmail, password })
+          : await signIn({ username: normalizedEmail, password });
+      if (result.status !== 'complete') {
+        setErrorMsg(extractUserError(result.userError, t));
+      }
+    } catch (err) {
+      if (
+        err instanceof ConvexError &&
+        err.data &&
+        typeof err.data === 'object' &&
+        'error' in err.data &&
+        typeof (err.data as { error?: unknown }).error === 'string'
+      ) {
+        setErrorMsg(
+          extractUserError(
+            err.data as Parameters<typeof extractUserError>[0],
+            t,
+          ),
+        );
+      } else {
+        setErrorMsg(t('auth.err.generic'));
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-[420px] bg-[#f6f2e8] pixel-box p-5 flex flex-col gap-4 my-auto">
+    <div
+      onFocusCapture={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+          requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        }
+      }}
+      className="w-full h-[var(--app-vvh,100dvh)] bg-[#eae4d3] flex flex-col items-center p-3 sm:p-4 pb-[max(16px,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain"
+    >
+      <div className="w-full max-w-[420px] bg-[#f6f2e8] pixel-box p-4 sm:p-5 flex flex-col gap-3.5 sm:gap-4 my-auto shrink-0">
         <div className="border-b-2 border-[#1d1b18] pb-3 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="font-pixel-display text-sm text-[#1d1b18] uppercase">AANGAN</h1>
@@ -195,25 +232,44 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onTryDemo }) => {
             />
           </label>
 
-          <label htmlFor="auth-password" className="flex flex-col gap-1">
-            <span className="font-pixel-display text-[9px] text-[#1d1b18]">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="auth-password" className="font-pixel-display text-[9px] text-[#1d1b18]">
               {t('auth.passwordLabel')}
-            </span>
-            <input
-              id="auth-password"
-              name="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-              minLength={8}
-              maxLength={100}
-              disabled={pending}
-              placeholder={t('auth.passwordPlaceholder')}
-              className="w-full min-h-[42px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356]"
-              required
-            />
-          </label>
+            </label>
+            <div className="relative">
+              <input
+                id="auth-password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                minLength={8}
+                maxLength={100}
+                disabled={pending}
+                placeholder={t('auth.passwordPlaceholder')}
+                className="w-full min-h-[42px] bg-[#ffffff] border-2 border-[#1d1b18] pl-3 pr-12 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356]"
+                required
+              />
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+                aria-pressed={showPassword}
+                className="absolute inset-y-0 right-0 w-11 flex items-center justify-center border-l-2 border-[#1d1b18] bg-[#eae4d3] hover:bg-[#d5cdba] text-[#1d1b18] cursor-pointer disabled:opacity-60"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            <p className="font-pixel-body text-base sm:text-lg leading-snug text-[#575045]">
+              {t('auth.passwordRules')}
+            </p>
+          </div>
 
           {errorMsg ? (
             <div

@@ -1,4 +1,4 @@
-import { Component, ErrorInfo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, ErrorInfo, lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthActions, useAuthToken } from '@convex-dev/auth/react';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
@@ -7,7 +7,6 @@ import { AuthScreen } from './components/auth/AuthScreen';
 import { ClaimMemberScreen } from './components/auth/ClaimMemberScreen';
 import { HouseGateScreen } from './components/auth/HouseGateScreen';
 import { LanguageSelectScreen } from './components/auth/LanguageSelectScreen';
-import { ItemCaptureScreen } from './components/item-builder/ItemCaptureScreen';
 import { ChatScreen, ChatSyncAdapter } from './components/chat/ChatScreen';
 import { FamilyListScreen } from './components/family/FamilyListScreen';
 import { FamilyMemberModal } from './components/family/FamilyMemberModal';
@@ -18,10 +17,21 @@ import {
   OnboardingScreen,
 } from './components/onboarding/OnboardingScreen';
 import { AskAanganModal, ScheduledReminderItem } from './components/ask/AskAanganModal';
-import { RoomPhoneModal } from './components/sandbox/RoomPhoneModal';
-import { RoomTourTargets } from './components/sandbox/SandboxRoomCanvas';
-import { RoomSwitcherItem, SandboxGameScreen } from './components/sandbox/SandboxGameScreen';
+import { RoomPhoneModal, VoiceNoteItem } from './components/sandbox/RoomPhoneModal';
+import type { RoomTourTargets } from './components/sandbox/SandboxRoomCanvas';
+import {
+  type RadioClipItem,
+  type RoomSwitcherItem,
+  SandboxGameScreen,
+} from './components/sandbox/SandboxGameScreen';
+import type { TvSlideEntry } from './components/sandbox/voxel/voxelTvScreen';
 import { SpeechBubbleItem } from './components/sandbox/RoomSpeechBubbles';
+
+const ItemCaptureScreen = lazy(() =>
+  import('./components/item-builder/ItemCaptureScreen').then((m) => ({
+    default: m.ItemCaptureScreen,
+  })),
+);
 import { HouseAccountInfo, SettingsModal } from './components/stubs/SettingsModal';
 import { SpotlightTour } from './components/tour/SpotlightTour';
 import { I18nKey, useI18n } from './i18n/I18nContext';
@@ -81,6 +91,15 @@ import {
   buildDemoBuiltInMemories,
   isBuiltInDemoMemoryId,
 } from './utils/demoMemories';
+import demoSampleVoices from './utils/demoSampleVoices.json';
+import {
+  loadDemoVoiceEnabled,
+  saveDemoVoiceEnabled,
+} from './utils/demoVoicePreference';
+import {
+  loadHeardVoiceNoteIds,
+  markVoiceNoteHeard,
+} from './utils/roomAudioController';
 import {
   CharacterPose,
   DEFAULT_CHARACTER_SPOT,
@@ -143,17 +162,19 @@ const DEMO_STUDY_DESK_SPOT: DemoSpotPreset = {
   fixedYaw: 1.48,
 };
 
-const DEMO_SAMPLE_LINES: Record<string, readonly string[]> = {
-  amma: ['Chai is ready, come sit!', 'Did you eat lunch today?', 'Come rest for a bit.'],
-  dadi: ['So nice having us together!', 'Come sit beside me, beta.', 'Tell me about your day!'],
-  diya: ['Look at Pixi playing!', 'Movie night later today?', 'Save me some evening snacks!'],
-  appa: ['Wrapping up one email...', 'Tea break in ten minutes!', 'Checking tomorrow plans.'],
-  aarav: ['Just pushing one last fix!', 'Almost done on my laptop!', 'Joining everyone soon!'],
-};
+interface DemoSampleLineEntry {
+  file: string;
+  text: string;
+}
 
-const DEFAULT_DEMO_SAMPLE_LINES: readonly string[] = [
-  'Lovely day at home!',
-  'Glad we are all together!',
+const DEMO_SAMPLE_VOICE_ENTRIES = demoSampleVoices as Record<
+  string,
+  { speaker: string; languageCode: string; lines: DemoSampleLineEntry[] }
+>;
+
+const DEFAULT_DEMO_SAMPLE_LINES: readonly { text: string; file: string | null }[] = [
+  { text: 'Lovely day at home!', file: null },
+  { text: 'Glad we are all together!', file: null },
 ];
 
 const DEMO_SAMPLE_BUBBLE_PREFIX = 'demo-sample-';
@@ -277,10 +298,18 @@ function HouseWorkspace({
     () => new Set(),
   );
   const [speechBubbles, setSpeechBubbles] = useState<SpeechBubbleItem[]>([]);
+  const [bubbleVoiceEnabled, setBubbleVoiceEnabled] = useState<boolean>(() =>
+    loadDemoVoiceEnabled(),
+  );
+  const [heardVoiceNoteIds, setHeardVoiceNoteIds] = useState<Set<string>>(() =>
+    loadHeardVoiceNoteIds(),
+  );
+  const [chatAutoRecordNonce, setChatAutoRecordNonce] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourTargetsNeeded, setTourTargetsNeeded] = useState(false);
   const [tourTargets, setTourTargets] = useState<RoomTourTargets>({
     character: null,
+    pet: null,
     telephone: null,
   });
   const appShellRef = useRef<HTMLDivElement | null>(null);
@@ -421,6 +450,7 @@ function HouseWorkspace({
   const handleFinishTour = useCallback(() => {
     setTourOpen(false);
     setTourTargetsNeeded(false);
+    setTourTargets({ character: null, pet: null, telephone: null });
     if (isDemoHouse && tourSessionKey) {
       try {
         window.sessionStorage.setItem(tourSessionKey, '1');
@@ -883,6 +913,93 @@ function HouseWorkspace({
     return map;
   }, [syncedChatAdapter?.messages]);
 
+  const voiceNotes = useMemo<VoiceNoteItem[]>(() => {
+    const list: VoiceNoteItem[] = [];
+    const seenIds = new Set<string>();
+    const sourceMessages: ChatMessage[] = syncedChatAdapter
+      ? syncedChatAdapter.messages
+      : (() => {
+          try {
+            const raw = window.localStorage.getItem(getScopedName('aangan_chat_messages_v2'));
+            const parsed = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        })();
+
+    for (let i = sourceMessages.length - 1; i >= 0; i--) {
+      const msg = sourceMessages[i];
+      if (msg.giftType) continue;
+      const isOwn =
+        msg.isOwnMessage === true ||
+        (activeClaimedMemberId !== null && msg.senderMemberId === activeClaimedMemberId);
+      if (isOwn) continue;
+      const resolvedMemberId =
+        msg.senderMemberId ??
+        (msg.threadId !== FAMILY_GROUP_ID ? msg.threadId : '');
+      const senderMember = resolvedMemberId
+        ? familyMembers.find((m) => m.id === resolvedMemberId)
+        : undefined;
+      const memberId = senderMember?.id ?? resolvedMemberId ?? 'family';
+      const memberName = senderMember?.name ?? msg.senderName ?? 'Family';
+      const originalText = (msg.originalText || msg.translatedText || '').trim();
+      const translatedText = (msg.translatedText || msg.originalText || '').trim();
+      if (!originalText && !translatedText) continue;
+      if (seenIds.has(msg.id)) continue;
+      seenIds.add(msg.id);
+      list.push({
+        id: msg.id,
+        memberId,
+        memberName,
+        speaker: senderMember?.voiceSpeaker ?? 'priya',
+        languageCode: msg.targetLanguageCode ?? senderMember?.defaultLanguageCode ?? 'en-IN',
+        originalText,
+        translatedText,
+        createdAtIso: msg.createdAtIso,
+        audioUrl: msg.audioUrl ?? null,
+        audioBase64: msg.audioBase64,
+      });
+      if (list.length >= 8) break;
+    }
+
+    if (isDemoHouse && list.length < 8) {
+      const ammaMember = familyMembers.find((m) => m.id === 'amma');
+      const ammaVoice = DEMO_SAMPLE_VOICE_ENTRIES.amma;
+      const starterLine = ammaVoice?.lines?.[0];
+      if (starterLine) {
+        const demoNoteId = 'demo-amma-voice-note-0';
+        if (!seenIds.has(demoNoteId)) {
+          list.push({
+            id: demoNoteId,
+            memberId: ammaMember?.id ?? 'amma',
+            memberName: ammaMember?.name ?? 'Amma',
+            speaker: ammaMember?.voiceSpeaker ?? 'priya',
+            languageCode: ammaMember?.defaultLanguageCode ?? 'en-IN',
+            originalText: starterLine.text,
+            translatedText: starterLine.text,
+            createdAtIso: '',
+            audioUrl: `/assets/demo/voices/${starterLine.file}`,
+          });
+        }
+      }
+    }
+
+    return list;
+  }, [syncedChatAdapter, activeClaimedMemberId, familyMembers, isDemoHouse, demoChatVersion]);
+
+  const handleMarkVoiceNoteHeard = useCallback((noteId: string) => {
+    const updated = markVoiceNoteHeard(noteId);
+    setHeardVoiceNoteIds(updated);
+  }, []);
+
+  const handleLeaveVoiceNote = useCallback((member: FamilyMember) => {
+    setChatMemberId(member.id);
+    setSelectedMember(null);
+    setActiveNavTab('chat');
+    setChatAutoRecordNonce((n) => n + 1);
+  }, []);
+
   const recentMemoriesByMember = useMemo<Record<string, string[]>>(() => {
     const map: Record<string, string[]> = {};
     const sharedLivingRoomTitles = combinedRoomItems
@@ -904,6 +1021,57 @@ function HouseWorkspace({
     }
     return map;
   }, [combinedRoomItems, familyMembers]);
+
+  const houseMemoryPhotos = useMemo<TvSlideEntry[]>(() => {
+    const withImages = combinedRoomItems.filter((item) => Boolean(item.pngDataUrl));
+    // Prefer real wall frame photos first, then shelf memories, deduplicated by id
+    const wallFirst = [
+      ...withImages.filter((item) => item.spot === 'wall'),
+      ...withImages.filter((item) => item.spot !== 'wall'),
+    ];
+    return wallFirst.map((item) => ({
+      id: item.id,
+      title: item.name,
+      imageUrl: item.pngDataUrl,
+    }));
+  }, [combinedRoomItems]);
+
+  const radioClips = useMemo<RadioClipItem[]>(() => {
+    const clips: RadioClipItem[] = [];
+    const seenSrc = new Set<string>();
+    const pushClip = (clip: RadioClipItem) => {
+      if (!clip.audioSrc || seenSrc.has(clip.audioSrc)) return;
+      seenSrc.add(clip.audioSrc);
+      clips.push(clip);
+    };
+
+    // 1. Saved family chat voice notes (never calls Sarvam)
+    for (const note of voiceNotes) {
+      const audioSrc =
+        note.audioUrl ||
+        (note.audioBase64 ? `data:audio/wav;base64,${note.audioBase64}` : null);
+      if (!audioSrc) continue;
+      pushClip({
+        id: `vn-${note.id}`,
+        speakerName: note.memberName,
+        audioSrc,
+        text: note.translatedText || note.originalText,
+      });
+    }
+
+    // 2. Saved memory item voice notes
+    for (const item of combinedRoomItems) {
+      if (!item.voiceAudioUrl) continue;
+      pushClip({
+        id: `mem-${item.id}`,
+        speakerName: item.creatorName || item.name,
+        audioSrc: item.voiceAudioUrl,
+        text: item.name,
+      });
+    }
+
+    return clips;
+  }, [voiceNotes, combinedRoomItems]);
 
   const handleSendAskAanganMessage = async (input: {
     threadId: ChatThreadId;
@@ -1314,15 +1482,21 @@ function HouseWorkspace({
       const round = Math.floor(sampleBubbleCursorRef.current / currentRoomCharacters.length);
       sampleBubbleCursorRef.current += 1;
       const speaker = currentRoomCharacters[charIndex];
-      const pool = DEMO_SAMPLE_LINES[speaker.memberId] ?? DEFAULT_DEMO_SAMPLE_LINES;
-      const text = pool[round % pool.length];
+      const memberVoice = DEMO_SAMPLE_VOICE_ENTRIES[speaker.memberId];
+      const pool: readonly { text: string; file: string | null }[] = memberVoice
+        ? memberVoice.lines
+        : DEFAULT_DEMO_SAMPLE_LINES;
+      const picked = pool[round % pool.length];
       const nextBubble: SpeechBubbleItem = {
         id: `${DEMO_SAMPLE_BUBBLE_PREFIX}${speaker.memberId}-${Date.now()}`,
         senderKey: speaker.memberId,
         senderMemberId: speaker.memberId,
         senderName: speaker.name,
-        text,
-        audioUrl: null,
+        text: picked.text,
+        audioUrl:
+          effectiveRoomId === LIVING_ROOM_ID && picked.file
+            ? `/assets/demo/voices/${picked.file}`
+            : null,
         createdAtMs: Date.now(),
       };
 
@@ -1354,108 +1528,131 @@ function HouseWorkspace({
   }
 
   if (!membersHydrated) {
-    return <div className="w-full h-dvh bg-[#eae4d3]" />;
+    return <div className="w-full h-[var(--app-vvh,100dvh)] bg-[#eae4d3]" />;
   }
 
   return (
     <>
       <div
         ref={appShellRef}
-        className="w-full h-dvh bg-[#eae4d3] flex flex-col overflow-hidden"
+        className="w-full h-[var(--app-vvh,100dvh)] bg-[#eae4d3] flex flex-col overflow-hidden"
       >
         {/* Reserve exact bottom space for fixed pixel navbar so content is never covered */}
         <div className="flex-1 min-h-0 flex flex-col pb-[calc(58px+env(safe-area-inset-bottom))]">
           {showHomeRoom || showFamilyRoom ? (
-            <SandboxGameScreen
-              key={effectiveRoomId}
-              roomKey={effectiveRoomId}
-              tourPaused={tourOpen}
-              tourTargetsActive={tourOpen && tourTargetsNeeded}
-              onTourTargetsChange={setTourTargets}
-            isMemberRoom={activeRoomMember !== null}
-            roomColorOverrides={activeRoomMember?.roomColors}
-            activePet={activePet}
-            petLook={activeRoomMember ? null : (housePets[0]?.look ?? null)}
-            pets={activeRoomMember ? undefined : housePets}
-            onSavePet={activeRoomMember ? undefined : handleSaveHousePet}
-            onDeletePet={activeRoomMember ? undefined : handleDeleteHousePet}
-            roomOwnerName={activeRoomMember ? activeRoomMember.name : 'LIVING ROOM'}
-            switcherItems={roomSwitcherItems}
-            activeRoomId={effectiveRoomId}
-            onSelectRoom={handleSelectRoom}
-            onOpenSettings={() => setSettingsOpen(true)}
-            voiceEnabled={voiceEnabled}
-            onOpenMemberChat={
-              activeRoomMember
-                ? () => {
-                    setChatMemberId(activeRoomMember.id);
-                    setSelectedMember(null);
-                    setActiveNavTab('chat');
-                  }
-                : undefined
-            }
-            onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
-            placedItems={combinedRoomItems.filter((item) => item.roomId === effectiveRoomId)}
-            initialSelectedItemId={selectedRoomItemId}
-            pendingItemName={
-              pendingPlacement && pendingPlacement.roomId === effectiveRoomId
-                ? pendingPlacement.name
-                : null
-            }
-            pendingItemSpot={
-              pendingPlacement && pendingPlacement.roomId === effectiveRoomId
-                ? pendingPlacement.spot
-                : null
-            }
-            placementError={placementError}
-            onPlaceOnFloor={handlePlaceOnFloor}
-            onCancelPlacement={() => {
-              setPendingPlacement(null);
-              setPlacementError(null);
-            }}
-            onDeletePlacedItem={handleDeletePlacedItem}
-            onSaveItemStory={handleSaveItemStory}
-            memberAvatarTraits={
-              activeRoomMember ? humanAvatars[activeRoomMember.id] ?? null : null
-            }
-            onSaveMemberAvatar={
-              activeRoomMember &&
-              (isHouseOwner || activeRoomMember.id === activeClaimedMemberId)
-                ? (traits) => handleSaveMemberAvatar(activeRoomMember.id, traits)
-                : undefined
-            }
-            onDeleteMemberAvatar={
-              activeRoomMember && isHouseOwner
-                ? () => handleDeleteMemberAvatar(activeRoomMember.id)
-                : undefined
-            }
-            claimedMemberId={activeClaimedMemberId}
-            myCharacterLocation={myCharacterLocation}
-            roomCharacters={currentRoomCharacters}
-            onMoveMyCharacter={handleMoveMyCharacter}
-            speechBubbles={speechBubbles}
-            onDismissBubble={handleDismissBubble}
-            familyMembers={familyMembers}
-            isOwner={isHouseOwner}
-            isDemo={isDemoHouse}
-            showAmmaHint={isDemoHouse && activeRoomMember === null && !hasOwnMessage && hasAmmaMember}
-            onOpenAmmaHint={() => {
-              setChatMemberId('amma');
-              setSelectedMember(null);
-              setActiveNavTab('chat');
-            }}
-            onOpenChatForMember={(memberId) => {
-              setChatMemberId(memberId);
-              setSelectedMember(null);
-              setActiveNavTab('chat');
-            }}
-            onSendGift={handleSendGift}
-            onSaveMember={handleSaveFamilyMember}
-            onDeleteMember={handleDeleteFamilyMember}
-            recentMessagesByMember={recentMessagesByMember}
-            recentMemoriesByMember={recentMemoriesByMember}
-            onMarkCalled={handleMarkMemberCalled}
-          />
+            <Suspense fallback={<div className="flex-1 min-h-0 bg-[#d4deb3]" />}>
+              <SandboxGameScreen
+                key={effectiveRoomId}
+                roomKey={effectiveRoomId}
+                tourPaused={tourOpen}
+                tourTargetsActive={tourOpen && tourTargetsNeeded}
+                onTourTargetsChange={setTourTargets}
+                externalModalOpen={
+                  settingsOpen ||
+                  askAanganOpen ||
+                  talkPhoneModalOpen ||
+                  talkPhoneEditMember !== null ||
+                  tourOpen
+                }
+                bubbleVoiceEnabled={bubbleVoiceEnabled}
+                onToggleBubbleVoice={() => {
+                  setBubbleVoiceEnabled((prev) => {
+                    const next = !prev;
+                    saveDemoVoiceEnabled(next);
+                    return next;
+                  });
+                }}
+                isMemberRoom={activeRoomMember !== null}
+              roomColorOverrides={activeRoomMember?.roomColors}
+              activePet={activePet}
+              petLook={activeRoomMember ? null : (housePets[0]?.look ?? null)}
+              pets={activeRoomMember ? undefined : housePets}
+              onSavePet={activeRoomMember ? undefined : handleSaveHousePet}
+              onDeletePet={activeRoomMember ? undefined : handleDeleteHousePet}
+              roomOwnerName={activeRoomMember ? activeRoomMember.name : 'LIVING ROOM'}
+              switcherItems={roomSwitcherItems}
+              activeRoomId={effectiveRoomId}
+              onSelectRoom={handleSelectRoom}
+              onOpenSettings={() => setSettingsOpen(true)}
+              voiceEnabled={voiceEnabled}
+              onOpenMemberChat={
+                activeRoomMember
+                  ? () => {
+                      setChatMemberId(activeRoomMember.id);
+                      setSelectedMember(null);
+                      setActiveNavTab('chat');
+                    }
+                  : undefined
+              }
+              onBackFromPersonalRoom={showFamilyRoom ? () => setSelectedMember(null) : undefined}
+              placedItems={combinedRoomItems.filter((item) => item.roomId === effectiveRoomId)}
+              initialSelectedItemId={selectedRoomItemId}
+              pendingItemName={
+                pendingPlacement && pendingPlacement.roomId === effectiveRoomId
+                  ? pendingPlacement.name
+                  : null
+              }
+              pendingItemSpot={
+                pendingPlacement && pendingPlacement.roomId === effectiveRoomId
+                  ? pendingPlacement.spot
+                  : null
+              }
+              placementError={placementError}
+              onPlaceOnFloor={handlePlaceOnFloor}
+              onCancelPlacement={() => {
+                setPendingPlacement(null);
+                setPlacementError(null);
+              }}
+              onDeletePlacedItem={handleDeletePlacedItem}
+              onSaveItemStory={handleSaveItemStory}
+              memberAvatarTraits={
+                activeRoomMember ? humanAvatars[activeRoomMember.id] ?? null : null
+              }
+              onSaveMemberAvatar={
+                activeRoomMember &&
+                (isHouseOwner || activeRoomMember.id === activeClaimedMemberId)
+                  ? (traits) => handleSaveMemberAvatar(activeRoomMember.id, traits)
+                  : undefined
+              }
+              onDeleteMemberAvatar={
+                activeRoomMember && isHouseOwner
+                  ? () => handleDeleteMemberAvatar(activeRoomMember.id)
+                  : undefined
+              }
+              claimedMemberId={activeClaimedMemberId}
+              myCharacterLocation={myCharacterLocation}
+              roomCharacters={currentRoomCharacters}
+              onMoveMyCharacter={handleMoveMyCharacter}
+              speechBubbles={speechBubbles}
+              onDismissBubble={handleDismissBubble}
+              familyMembers={familyMembers}
+              isOwner={isHouseOwner}
+              isDemo={isDemoHouse}
+              showAmmaHint={isDemoHouse && activeRoomMember === null && !hasOwnMessage && hasAmmaMember}
+              onOpenAmmaHint={() => {
+                setChatMemberId('amma');
+                setSelectedMember(null);
+                setActiveNavTab('chat');
+              }}
+              onOpenChatForMember={(memberId) => {
+                setChatMemberId(memberId);
+                setSelectedMember(null);
+                setActiveNavTab('chat');
+              }}
+              onSendGift={handleSendGift}
+              onSaveMember={handleSaveFamilyMember}
+              onDeleteMember={handleDeleteFamilyMember}
+              recentMessagesByMember={recentMessagesByMember}
+              recentMemoriesByMember={recentMemoriesByMember}
+              voiceNotes={voiceNotes}
+              heardVoiceNoteIds={heardVoiceNoteIds}
+              onMarkVoiceNoteHeard={handleMarkVoiceNoteHeard}
+              onLeaveVoiceNote={handleLeaveVoiceNote}
+              houseMemoryPhotos={houseMemoryPhotos}
+              radioClips={radioClips}
+              onMarkCalled={handleMarkMemberCalled}
+              />
+            </Suspense>
         ) : (
           <>
             <PixelHeader
@@ -1468,6 +1665,8 @@ function HouseWorkspace({
                   key={`chat-${demoChatVersion}`}
                   members={familyMembers}
                   initialMemberId={chatMemberId}
+                  autoStartRecordNonce={chatAutoRecordNonce}
+                  onConsumeAutoStartRecord={() => setChatAutoRecordNonce(0)}
                   chatSync={syncedChatAdapter}
                   isDemo={isDemoHouse}
                   onVisitMemberRoom={(member) => {
@@ -1494,15 +1693,17 @@ function HouseWorkspace({
                   onOpenLivingRoom={() => navigateToRoom(LIVING_ROOM_ID)}
                 />
               ) : activeNavTab === 'build' ? (
-                <ItemCaptureScreen
-                  rooms={roomSwitcherItems}
-                  savedItems={combinedRoomItems}
-                  isDemo={isDemoHouse}
-                  onSaveFrameMemory={handleSaveFrameMemory}
-                  onPlaceItem={handlePlaceItemFromBuild}
-                  onOpenRoom={navigateToRoom}
-                  onDeleteItem={handleDeletePlacedItem}
-                />
+                <Suspense fallback={<div className="flex-1 min-h-0 bg-[#eae4d3]" />}>
+                  <ItemCaptureScreen
+                    rooms={roomSwitcherItems}
+                    savedItems={combinedRoomItems}
+                    isDemo={isDemoHouse}
+                    onSaveFrameMemory={handleSaveFrameMemory}
+                    onPlaceItem={handlePlaceItemFromBuild}
+                    onOpenRoom={navigateToRoom}
+                    onDeleteItem={handleDeletePlacedItem}
+                  />
+                </Suspense>
               ) : null}
             </main>
           </>
@@ -1535,8 +1736,17 @@ function HouseWorkspace({
         claimedMemberId={activeClaimedMemberId}
         isDemo={isDemoHouse}
         voiceEnabled={voiceEnabled}
+        audioMuted={!bubbleVoiceEnabled}
+        initialTab="directory"
         recentMessagesByMember={recentMessagesByMember}
         recentMemoriesByMember={recentMemoriesByMember}
+        voiceNotes={voiceNotes}
+        heardVoiceNoteIds={heardVoiceNoteIds}
+        onMarkVoiceNoteHeard={handleMarkVoiceNoteHeard}
+        onLeaveVoiceNote={(member) => {
+          setTalkPhoneModalOpen(false);
+          handleLeaveVoiceNote(member);
+        }}
         onMarkCalled={handleMarkMemberCalled}
         onAddNumber={(member) => {
           if (!isDemoHouse) {
@@ -1628,7 +1838,7 @@ function HouseWorkspace({
 
 function PixelStatusScreen({ label }: { label: string }) {
   return (
-    <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4">
+    <div className="w-full h-[var(--app-vvh,100dvh)] bg-[#eae4d3] flex items-center justify-center p-4">
       <div className="bg-[#f6f2e8] pixel-box px-6 py-5 text-center">
         <p className="font-pixel-display text-[10px] text-[#1d1b18]">{label}</p>
       </div>
@@ -2303,21 +2513,35 @@ class AccountSyncErrorBoundary extends Component<
       const isMissingFunction = /Could not find public function/i.test(
         this.state.errorMessage,
       );
+      const isDynamicImportError =
+        /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i.test(
+          this.state.errorMessage,
+        );
       return (
-        <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4">
+        <div className="w-full h-[var(--app-vvh,100dvh)] bg-[#eae4d3] flex items-center justify-center p-4">
           <div className="w-full max-w-[420px] bg-[#f6f2e8] pixel-box p-5 flex flex-col gap-3">
             <h1 className="font-pixel-display text-xs text-[#1d1b18]">
-              {isMissingFunction ? 'CONVEX DEPLOY NEEDED' : 'SYNC ERROR'}
+              {isMissingFunction
+                ? 'CONVEX DEPLOY NEEDED'
+                : isDynamicImportError
+                  ? 'APP UPDATE READY'
+                  : 'SYNC ERROR'}
             </h1>
             <p className="font-pixel-body text-xl text-[#575045] leading-snug">
               {isMissingFunction
                 ? 'The latest Convex backend functions are not deployed yet. Push to main or run npx convex deploy, then tap Retry.'
-                : this.state.errorMessage}
+                : isDynamicImportError
+                  ? 'A screen failed to load after an update. Tap Retry to refresh.'
+                  : this.state.errorMessage}
             </p>
             <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
+                  if (isDynamicImportError) {
+                    window.location.reload();
+                    return;
+                  }
                   this.lastAutoRetryAt = 0;
                   this.setState((prev) => ({
                     errorMessage: null,
@@ -2358,17 +2582,26 @@ class AccountSyncErrorBoundary extends Component<
 }
 
 function ConvexGate() {
-  const { hasChosenLanguage } = useI18n();
+  const { hasChosenLanguage, t } = useI18n();
   const { isLoading, isAuthenticated } = useConvexAuth();
   const authToken = useAuthToken();
   const { setSession, signOut } = useAuthActions();
   const startDemoHouse = useMutation(api.auth.startDemoHouse);
   const [demoMode, setDemoMode] = useState<boolean>(() => getStoredDemoModeFlag());
+  const [signingOutImmediate, setSigningOutImmediate] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const rawMyHouse = useQuery(api.houses.getMyHouse, isAuthenticated ? {} : 'skip');
   const lastHouseRef = useRef<
     Exclude<typeof rawMyHouse, undefined | null> | null
   >(null);
   const signingOutRef = useRef(false);
+
+  useEffect(() => {
+    if (signingOutImmediate && !isLoading && !isAuthenticated && !authToken) {
+      signingOutRef.current = false;
+      setSigningOutImmediate(false);
+    }
+  }, [signingOutImmediate, isLoading, isAuthenticated, authToken]);
 
   if (!isLoading && !isAuthenticated && !authToken) {
     signingOutRef.current = false;
@@ -2379,15 +2612,17 @@ function ConvexGate() {
     lastHouseRef.current = rawMyHouse;
   }
 
-  const myHouse = signingOutRef.current
-    ? undefined
-    : (rawMyHouse ?? lastHouseRef.current ?? undefined);
+  const myHouse =
+    signingOutRef.current || signingOutImmediate
+      ? undefined
+      : (rawMyHouse ?? lastHouseRef.current ?? undefined);
 
   const handleEnterDemo = async (): Promise<string | null> => {
+    setSignOutError(null);
     try {
       const result = await startDemoHouse({});
       if (result.status !== 'complete') {
-        return 'Daily demo house limit reached (50/day). Please try again tomorrow or sign up.';
+        return t('auth.err.demoDailyLimit');
       }
       lastHouseRef.current = null;
       setStoredDemoModeFlag(false);
@@ -2395,7 +2630,7 @@ function ConvexGate() {
       await setSession(result.tokens);
       return null;
     } catch {
-      return 'Could not open a live demo house right now. Please try again.';
+      return t('auth.err.demoFailed');
     }
   };
 
@@ -2410,26 +2645,64 @@ function ConvexGate() {
   };
 
   const handleSignOut = async () => {
+    setSignOutError(null);
     signingOutRef.current = true;
+    setSigningOutImmediate(true);
     lastHouseRef.current = null;
     setStoredDemoModeFlag(false);
     setDemoMode(false);
     try {
       await signOut();
-    } finally {
+    } catch {
       signingOutRef.current = false;
+      setSigningOutImmediate(false);
+      setSignOutError(t('auth.err.signOutFailed'));
+      throw new Error(t('auth.err.signOutFailed'));
     }
   };
+
+  const signOutBanner = signOutError ? (
+    <div
+      role="alert"
+      className="fixed top-[max(12px,env(safe-area-inset-top))] inset-x-3 z-[80] max-w-md mx-auto bg-[#fbe8e5] border-2 border-[#701c11] px-3 py-2 shadow-[3px_3px_0_#1d1b18] flex items-center justify-between gap-2"
+    >
+      <span className="font-pixel-body text-lg leading-snug text-[#701c11]">{signOutError}</span>
+      <button
+        type="button"
+        onClick={() => setSignOutError(null)}
+        aria-label={t('common.back')}
+        className="bg-white border-2 border-[#701c11] px-2 py-0.5 font-pixel-display text-[8px] text-[#701c11] cursor-pointer shrink-0"
+      >
+        X
+      </button>
+    </div>
+  ) : null;
 
   if (demoMode) {
     setActiveStorageScope('demo');
     return (
-      <HouseWorkspace
-        key="demo"
-        mode="demo"
-        hasConvex={true}
-        onExitDemo={handleExitDemo}
-      />
+      <>
+        {signOutBanner}
+        <HouseWorkspace
+          key="demo"
+          mode="demo"
+          hasConvex={true}
+          onExitDemo={handleExitDemo}
+        />
+      </>
+    );
+  }
+
+  if (signingOutImmediate || (!isLoading && !isAuthenticated)) {
+    return (
+      <>
+        {signOutBanner}
+        {!hasChosenLanguage ? (
+          <LanguageSelectScreen onTryDemo={handleEnterDemo} />
+        ) : (
+          <AuthScreen onTryDemo={handleEnterDemo} />
+        )}
+      </>
     );
   }
 
@@ -2437,51 +2710,81 @@ function ConvexGate() {
     const accountScope = `house_${myHouse.houseId}`;
     setActiveStorageScope(accountScope);
     return (
-      <AccountSyncErrorBoundary
-        key={accountScope}
-        onTryDemo={handleEnterDemo}
-        onSignOut={handleSignOut}
-      >
-        <AccountWorkspace
-          houseScope={accountScope}
-          houseInfo={{
-            name: myHouse.name,
-            inviteCode: myHouse.inviteCode,
-            role: myHouse.role,
-            username: myHouse.username,
-            isDemo: myHouse.isDemo,
-            demoSarvamCalls: myHouse.demoSarvamCalls,
-          }}
+      <>
+        {signOutBanner}
+        <AccountSyncErrorBoundary
+          key={accountScope}
+          onTryDemo={handleEnterDemo}
           onSignOut={handleSignOut}
-        />
-      </AccountSyncErrorBoundary>
+        >
+          <AccountWorkspace
+            houseScope={accountScope}
+            houseInfo={{
+              name: myHouse.name,
+              inviteCode: myHouse.inviteCode,
+              role: myHouse.role,
+              username: myHouse.username,
+              isDemo: myHouse.isDemo,
+              demoSarvamCalls: myHouse.demoSarvamCalls,
+            }}
+            onSignOut={handleSignOut}
+          />
+        </AccountSyncErrorBoundary>
+      </>
     );
   }
 
   if (isLoading) {
-    return <PixelStatusScreen label="CHECKING SESSION..." />;
-  }
-
-  if (!isAuthenticated) {
-    if (!hasChosenLanguage) {
-      return <LanguageSelectScreen />;
-    }
-    return <AuthScreen onTryDemo={handleEnterDemo} />;
+    return (
+      <>
+        {signOutBanner}
+        <PixelStatusScreen label="CHECKING SESSION..." />
+      </>
+    );
   }
 
   if (myHouse === undefined) {
-    return <PixelStatusScreen label="LOADING YOUR HOUSE..." />;
+    return (
+      <>
+        {signOutBanner}
+        <PixelStatusScreen label="LOADING YOUR HOUSE..." />
+      </>
+    );
   }
 
-  return <HouseGateScreen onSignOut={handleSignOut} onTryDemo={handleEnterDemo} />;
+  return (
+    <>
+      {signOutBanner}
+      <HouseGateScreen onSignOut={handleSignOut} onTryDemo={handleEnterDemo} />
+    </>
+  );
 }
 
 export default function App({ hasConvex }: { hasConvex: boolean }) {
   const { hasChosenLanguage } = useI18n();
 
+  useEffect(() => {
+    const syncViewportHeight = () => {
+      const vv = window.visualViewport;
+      const height = vv ? vv.height : window.innerHeight;
+      if (height > 0) {
+        document.documentElement.style.setProperty('--app-vvh', `${Math.round(height)}px`);
+      }
+    };
+    syncViewportHeight();
+    window.visualViewport?.addEventListener('resize', syncViewportHeight);
+    window.visualViewport?.addEventListener('scroll', syncViewportHeight);
+    window.addEventListener('resize', syncViewportHeight);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', syncViewportHeight);
+      window.visualViewport?.removeEventListener('scroll', syncViewportHeight);
+      window.removeEventListener('resize', syncViewportHeight);
+    };
+  }, []);
+
   if (!hasConvex) {
     if (!hasChosenLanguage) {
-      return <LanguageSelectScreen />;
+      return <LanguageSelectScreen onTryDemo={() => {}} />;
     }
     setActiveStorageScope('demo');
     return <HouseWorkspace key="demo" mode="demo" hasConvex={false} />;

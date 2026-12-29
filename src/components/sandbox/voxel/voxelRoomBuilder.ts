@@ -16,7 +16,11 @@ import {
   buildRoomDisplayShelf,
   DisplayShelfSlot,
 } from './voxelDisplayShelf';
-import { buildLivingRoomDetails } from './voxelLivingRoomDetails';
+import {
+  buildLivingRoomDetails,
+  LivingRoomDetailsState,
+} from './voxelLivingRoomDetails';
+import { TvSlideEntry } from './voxelTvScreen';
 import { VoxelResourceTracker } from './voxelMaterials';
 import { createVoxelPixelTextures } from './voxelPixelTextures';
 
@@ -42,22 +46,25 @@ export interface VoxelRoomRefs {
   windowHitBox: THREE.Mesh;
   phoneHitBox?: THREE.Mesh;
   tvHitBox?: THREE.Mesh;
+  radioHitBox?: THREE.Mesh;
   wallArtHitBox?: THREE.Mesh;
   shelfHitBox?: THREE.Mesh;
   shelfSlots?: DisplayShelfSlot[];
   setShelfPlacementHighlight?: (active: boolean, occupiedKeys: Set<string>) => void;
-  setShelfEmptyFillers?: (
-    showFillers: boolean,
-    occupiedKeys: Set<string>,
-    occupiedSlotIds?: Set<string>,
-  ) => void;
   bedSpot: THREE.Vector3;
   bowlSpot: THREE.Vector3;
   windowSpot: THREE.Vector3;
   rugSpot: THREE.Vector3;
   setStudyDeskVisible?: (visible: boolean) => void;
   applyDecorAndHouse: (decor: DecorCustomization, house: HouseCustomization) => void;
-  updateDetails?: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
+  setTvSlideshow?: (active: boolean, slides: TvSlideEntry[]) => void;
+  disposeTvSlideshow?: () => void;
+  updateDetails?: (
+    elapsedSec: number,
+    lightsOff: boolean,
+    reducedMotion: boolean,
+    state?: LivingRoomDetailsState,
+  ) => void;
 }
 
 const WALL_PALETTES: Record<
@@ -327,13 +334,14 @@ export function buildVoxelRoom(
   const skyMesh = new THREE.Mesh(skyGeo, skyMaterial);
   skyMesh.rotation.y = Math.PI / 2;
   skyMesh.position.set(-6.4, 2.1, 0);
+  skyMesh.visible = false;
   outsideGroup.add(skyMesh);
 
   const cloudGroups: THREE.Group[] = [];
   const cloudCoords: [number, number, number, number][] = [
-    [-5.3, 2.25, -1.2, 1.0],
-    [-4.8, 1.85, 0.5, 0.85],
-    [-5.5, 2.45, 1.6, 0.9],
+    [-3.9, 1.98, -0.45, 0.56],
+    [-3.82, 1.56, 0.25, 0.48],
+    [-4.02, 2.08, 0.52, 0.52],
   ];
   for (const [cx, cy, cz, sc] of cloudCoords) {
     const cg = new THREE.Group();
@@ -347,23 +355,23 @@ export function buildVoxelRoom(
 
   const nightSkyGroup = new THREE.Group();
   const moonGroup = new THREE.Group();
-  moonGroup.position.set(-5.4, 2.3, -0.55);
-  addBlock(moonGroup, 0.12, 0.36, 0.14, 0, 0, -0.08, moonMat, false, false);
-  addBlock(moonGroup, 0.12, 0.12, 0.26, 0, 0.16, 0.04, moonMat, false, false);
-  addBlock(moonGroup, 0.12, 0.12, 0.26, 0, -0.16, 0.04, moonMat, false, false);
+  moonGroup.position.set(-3.92, 2.0, -0.38);
+  addBlock(moonGroup, 0.12, 0.32, 0.12, 0, 0, -0.06, moonMat, false, false);
+  addBlock(moonGroup, 0.12, 0.1, 0.22, 0, 0.14, 0.04, moonMat, false, false);
+  addBlock(moonGroup, 0.12, 0.1, 0.22, 0, -0.14, 0.04, moonMat, false, false);
   nightSkyGroup.add(moonGroup);
 
   const starMeshes: THREE.Mesh[] = [];
   const starPositions: [number, number, number][] = [
-    [-5.5, 2.55, 0.65],
-    [-5.3, 1.75, 0.95],
-    [-5.6, 2.1, 0.2],
-    [-5.4, 1.4, -0.9],
-    [-5.5, 2.65, -1.35],
-    [-5.2, 1.55, 0.1],
+    [-3.96, 2.1, 0.42],
+    [-3.88, 1.55, 0.62],
+    [-4.0, 1.85, 0.12],
+    [-3.92, 1.38, -0.58],
+    [-3.96, 2.14, -0.72],
+    [-3.88, 1.5, 0.05],
   ];
   for (const [sx, sy, sz] of starPositions) {
-    const star = addBlock(nightSkyGroup, 0.08, 0.08, 0.08, sx, sy, sz, starMat, false, false);
+    const star = addBlock(nightSkyGroup, 0.07, 0.07, 0.07, sx, sy, sz, starMat, false, false);
     starMeshes.push(star);
   }
   nightSkyGroup.visible = false;
@@ -967,11 +975,11 @@ export function buildVoxelRoom(
     windowHitBox,
     phoneHitBox: livingDetails?.phoneHitBox,
     tvHitBox: livingDetails?.tvHitBox,
+    radioHitBox: livingDetails?.radioHitBox,
     wallArtHitBox: livingDetails?.wallArtHitBox,
     shelfHitBox: displayShelf?.shelfHitBox,
     shelfSlots: displayShelf?.slots,
     setShelfPlacementHighlight: displayShelf?.setPlacementHighlight,
-    setShelfEmptyFillers: displayShelf?.setEmptySlotFillers,
     bedSpot: new THREE.Vector3(-2.02, 0.34, -2.32),
     bowlSpot: new THREE.Vector3(1.55, 0.04, 1.86),
     windowSpot: new THREE.Vector3(-2.12, 0.04, 0.0),
@@ -982,6 +990,8 @@ export function buildVoxelRoom(
         }
       : undefined,
     applyDecorAndHouse,
+    setTvSlideshow: livingDetails?.setTvSlideshow,
+    disposeTvSlideshow: livingDetails?.disposeTvSlideshow,
     updateDetails: livingDetails?.update,
   };
 }

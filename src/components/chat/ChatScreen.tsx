@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { transcribeAudioClip, translateAndSpeakMessage } from '../../services/sarvamService';
 import {
@@ -23,6 +23,11 @@ import {
 import { ChatMessageBubble } from './ChatMessageBubble';
 import { ChatThreadList } from './ChatThreadList';
 import { getScopedName } from '../../services/storageScope';
+import { setGlobalAudioRecording } from '../../utils/demoVoicePreference';
+import {
+  claimAudioChannel,
+  releaseAudioChannel,
+} from '../../utils/roomAudioController';
 
 const STORAGE_KEY_BASE = 'aangan_chat_messages_v2';
 const MAX_RECORDING_MS = 25000;
@@ -44,6 +49,8 @@ export interface ChatSyncAdapter {
 interface ChatScreenProps {
   members: FamilyMember[];
   initialMemberId?: string | null;
+  autoStartRecordNonce?: number;
+  onConsumeAutoStartRecord?: () => void;
   chatSync?: ChatSyncAdapter;
   isDemo?: boolean;
   onVisitMemberRoom: (member: FamilyMember) => void;
@@ -65,6 +72,8 @@ function loadInitialMessages(): ChatMessage[] {
 export const ChatScreen: React.FC<ChatScreenProps> = ({
   members,
   initialMemberId,
+  autoStartRecordNonce = 0,
+  onConsumeAutoStartRecord,
   chatSync,
   isDemo = false,
   onVisitMemberRoom,
@@ -105,6 +114,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const chunksRef = useRef<Blob[]>([]);
   const maxRecordTimerRef = useRef<number | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+  const recordButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastConsumedAutoNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    setGlobalAudioRecording(recording);
+    return () => {
+      setGlobalAudioRecording(false);
+    };
+  }, [recording]);
 
   const threadMessages = useMemo(
     () => messages.filter((msg) => msg.threadId === activeThreadId),
@@ -159,13 +177,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     };
   }, []);
 
-  const stopAudioPlayback = () => {
+  const stopAudioPlayback = useCallback(() => {
+    releaseAudioChannel('chat-screen');
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
     setPlayingMessageId(null);
-  };
+  }, []);
 
   const handleSelectThread = (threadId: ChatThreadId) => {
     stopAudioPlayback();
@@ -201,20 +220,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     }
 
     stopAudioPlayback();
+    claimAudioChannel('chat-screen', stopAudioPlayback);
     const audio = new Audio(source);
     audioRef.current = audio;
     setPlayingMessageId(message.id);
 
     audio.onended = () => {
+      releaseAudioChannel('chat-screen');
       setPlayingMessageId(null);
       audioRef.current = null;
     };
     audio.onerror = () => {
+      releaseAudioChannel('chat-screen');
       setPlayingMessageId(null);
       audioRef.current = null;
       setErrorMessage(t('chat.err.playFailed'));
     };
     audio.play().catch(() => {
+      releaseAudioChannel('chat-screen');
       setPlayingMessageId(null);
       audioRef.current = null;
     });
@@ -353,6 +376,22 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       setErrorMessage(t('chat.err.micDenied'));
     }
   };
+
+  useEffect(() => {
+    if (!autoStartRecordNonce || autoStartRecordNonce === lastConsumedAutoNonceRef.current) {
+      return;
+    }
+    lastConsumedAutoNonceRef.current = autoStartRecordNonce;
+    onConsumeAutoStartRecord?.();
+    if (chatSync) {
+      recordButtonRef.current?.focus();
+      if (!recording && !transcribing && !sending) {
+        void handleToggleRecording();
+      }
+    }
+    // Only run when a new autoStartRecordNonce arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartRecordNonce, chatSync]);
 
   const threadTitle = isGroupThread
     ? t('chat.familyGroup')
@@ -503,15 +542,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
         {chatSync ? (
           <form
             onSubmit={handleSendMessage}
-            className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] p-2.5 sm:p-3"
+            className="shrink-0 bg-[#f6f2e8] border-t-2 border-[#1d1b18] p-2 sm:p-3"
           >
             <div className="max-w-2xl mx-auto flex items-center gap-2">
               <button
+                ref={recordButtonRef}
                 type="button"
                 onClick={handleToggleRecording}
                 disabled={transcribing || sending}
                 aria-label={recording ? t('chat.stopRecordAria') : t('chat.startRecordAria')}
-                className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
+                className={`min-h-[42px] sm:min-h-[44px] min-w-[42px] sm:min-w-[44px] px-2.5 py-1.5 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18] ${
                   recording ? 'pixel-btn-primary' : 'pixel-btn-surface'
                 }`}
               >
@@ -525,6 +565,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                 type="text"
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
+                onFocus={() => {
+                  requestAnimationFrame(() =>
+                    listEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' }),
+                  );
+                }}
                 maxLength={isDemo ? 240 : 1000}
                 disabled={sending || transcribing}
                 placeholder={
@@ -534,13 +579,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
                       ? t('chat.placeholderTranscribing')
                       : t('chat.placeholderMessage', { name: threadTitle })
                 }
-                className="flex-1 min-w-0 min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
+                className="flex-1 min-w-0 min-h-[42px] sm:min-h-[44px] bg-[#ffffff] border-2 border-[#1d1b18] px-3 font-pixel-body text-xl text-[#1d1b18] placeholder:text-[#6b6356] focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
               />
 
               <button
                 type="submit"
                 disabled={!draftText.trim() || sending || transcribing || recording}
-                className="pixel-btn-primary min-h-[44px] px-3 sm:px-4 py-1.5 flex items-center gap-1.5 font-pixel-display text-[10px] leading-tight shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+                className="pixel-btn-primary min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 py-1.5 flex items-center gap-1.5 font-pixel-display text-[10px] leading-tight shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
               >
                 <PixelSendIcon className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden min-[380px]:inline">

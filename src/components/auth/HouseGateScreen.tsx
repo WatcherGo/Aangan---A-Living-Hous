@@ -111,8 +111,16 @@ export const HouseGateScreen: React.FC<HouseGateScreenProps> = ({
   ];
 
   return (
-    <div className="w-full h-dvh bg-[#eae4d3] flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-[440px] bg-[#f6f2e8] pixel-box p-5 flex flex-col gap-4 my-auto">
+    <div
+      onFocusCapture={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+          requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        }
+      }}
+      className="w-full h-[var(--app-vvh,100dvh)] bg-[#eae4d3] flex flex-col items-center p-3 sm:p-4 pb-[max(16px,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain"
+    >
+      <div className="w-full max-w-[440px] bg-[#f6f2e8] pixel-box p-4 sm:p-5 flex flex-col gap-3.5 sm:gap-4 my-auto shrink-0">
         <div className="border-b-2 border-[#1d1b18] pb-3 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="font-pixel-display text-xs text-[#1d1b18]">{t('house.title')}</h1>
@@ -123,7 +131,18 @@ export const HouseGateScreen: React.FC<HouseGateScreenProps> = ({
           <button
             type="button"
             disabled={busy}
-            onClick={onSignOut}
+            onClick={async () => {
+              if (busy) return;
+              setErrorMsg(null);
+              setBusy(true);
+              try {
+                await onSignOut();
+              } catch {
+                setErrorMsg(t('auth.err.signOutFailed'));
+              } finally {
+                setBusy(false);
+              }
+            }}
             aria-label={t('common.signOut')}
             className="pixel-btn-surface min-h-[38px] px-2.5 py-1.5 flex items-center gap-1.5 font-pixel-display text-[8px] leading-tight cursor-pointer shrink-0"
           >

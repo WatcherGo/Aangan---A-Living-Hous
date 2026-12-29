@@ -41,13 +41,30 @@ import {
 } from '../../types/pet';
 import { FamilyMemberModal } from '../family/FamilyMemberModal';
 import { FamilyPetModal } from '../family/FamilyPetModal';
+import { useI18n } from '../../i18n/I18nContext';
+import {
+  getGlobalAudioRecording,
+  subscribeGlobalAudioRecording,
+} from '../../utils/demoVoicePreference';
+import { getScopedName } from '../../services/storageScope';
+import {
+  claimAudioChannel,
+  DEMO_RADIO_STATIONS,
+  playDemoRadioStation,
+  playTelephoneRing,
+  releaseAudioChannel,
+} from '../../utils/roomAudioController';
 import {
   PixelBackIcon,
   PixelChatNavIcon,
   PixelFlameIcon,
   PixelGearIcon,
   PixelPhoneIcon,
+  PixelRadioIcon,
   PixelResetViewIcon,
+  PixelSpeakerOffIcon,
+  PixelSpeakerOnIcon,
+  PixelTvIcon,
 } from '../pixel/PixelIcons';
 import { getMostOverdueMember } from '../../utils/callCadence';
 import {
@@ -59,10 +76,11 @@ import {
   WeatherMode,
 } from './SandboxRoomCanvas';
 import { MultiPetActionType } from './voxel/voxelMultiPetSim';
+import { TvSlideEntry } from './voxel/voxelTvScreen';
 import { AvatarSetupPanel } from './AvatarSetupPanel';
 import { ItemStoryPanel } from './ItemStoryPanel';
 import { MemberActionMenu } from './MemberActionMenu';
-import { RoomPhoneModal } from './RoomPhoneModal';
+import { RoomPhoneModal, RoomPhoneTab, VoiceNoteItem } from './RoomPhoneModal';
 import { RoomSpeechBubbles, SpeechBubbleItem } from './RoomSpeechBubbles';
 
 const VALID_QUIRKS: readonly QuirkId[] = [
@@ -88,6 +106,13 @@ function mapBehaviorToSandbox(pet: SavedPet): SandboxBehaviorConfig {
 export interface RoomSwitcherItem {
   id: string;
   label: string;
+}
+
+export interface RadioClipItem {
+  id: string;
+  speakerName: string;
+  audioSrc: string;
+  text?: string;
 }
 
 interface SandboxGameScreenProps {
@@ -136,10 +161,19 @@ interface SandboxGameScreenProps {
   onDeleteMember?: (memberId: string) => Promise<void> | void;
   recentMessagesByMember?: Record<string, string[]>;
   recentMemoriesByMember?: Record<string, string[]>;
+  voiceNotes?: VoiceNoteItem[];
+  heardVoiceNoteIds?: Set<string>;
+  onMarkVoiceNoteHeard?: (noteId: string) => void;
+  onLeaveVoiceNote?: (member: FamilyMember) => void;
+  houseMemoryPhotos?: TvSlideEntry[];
+  radioClips?: RadioClipItem[];
   onMarkCalled?: (member: FamilyMember) => Promise<void> | void;
   tourPaused?: boolean;
   tourTargetsActive?: boolean;
   onTourTargetsChange?: (targets: RoomTourTargets) => void;
+  externalModalOpen?: boolean;
+  bubbleVoiceEnabled?: boolean;
+  onToggleBubbleVoice?: () => void;
 }
 
 export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
@@ -188,11 +222,21 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   onDeleteMember,
   recentMessagesByMember,
   recentMemoriesByMember,
+  voiceNotes = [],
+  heardVoiceNoteIds,
+  onMarkVoiceNoteHeard,
+  onLeaveVoiceNote,
+  houseMemoryPhotos,
+  radioClips = [],
   onMarkCalled,
   tourPaused = false,
   tourTargetsActive = false,
   onTourTargetsChange,
+  externalModalOpen = false,
+  bubbleVoiceEnabled = true,
+  onToggleBubbleVoice,
 }) => {
+  const { t } = useI18n();
   const effectiveRoomKey = roomKey ?? activeRoomId ?? 'living-room';
   const [itemsPanelOpen, setItemsPanelOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(initialSelectedItemId);
@@ -204,6 +248,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [editingPet, setEditingPet] = useState<HousePet | null>(null);
   const [movingHere, setMovingHere] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [phoneInitialTab, setPhoneInitialTab] = useState<RoomPhoneTab | null>(null);
   const [phoneInitialMemberId, setPhoneInitialMemberId] = useState<string | null>(null);
   const [phoneEditMember, setPhoneEditMember] = useState<FamilyMember | null>(null);
   const [zoomFocusLabel, setZoomFocusLabel] = useState<string | null>(null);
@@ -218,10 +263,87 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const memberWaveNonceRef = useRef(0);
   const [giftNotice, setGiftNotice] = useState<string | null>(null);
   const [viewportUnavailable, setViewportUnavailable] = useState(false);
+  const [isRecordingAudio, setIsRecordingAudio] = useState<boolean>(() =>
+    getGlobalAudioRecording(),
+  );
+  const [isPageHidden, setIsPageHidden] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.visibilityState !== 'visible',
+  );
   const [dailyStreak, setDailyStreak] = useState<DailyCheckInStreak>(() => getDailyVisitStreak());
   const giftNoticeTimerRef = useRef<number | null>(null);
   const bubbleElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const nameElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const phoneHintRef = useRef<HTMLDivElement | null>(null);
+  const tvHintRef = useRef<HTMLButtonElement | null>(null);
+  const radioHintRef = useRef<HTMLButtonElement | null>(null);
+  const [tvSlideshowActive, setTvSlideshowActive] = useState(false);
+  const [radioPlaying, setRadioPlaying] = useState(false);
+  const [radioSpeakerName, setRadioSpeakerName] = useState<string | null>(null);
+  const [radioTrackPos, setRadioTrackPos] = useState<{ index: number; total: number } | null>(null);
+  const [phoneRingingActive, setPhoneRingingActive] = useState(false);
+  const [phoneRingTutorSeen, setPhoneRingTutorSeen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(getScopedName('aangan_phone_ring_tutor_seen_v1')) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const radioAudioRef = useRef<HTMLAudioElement | null>(null);
+  const radioStopSynthRef = useRef<(() => void) | null>(null);
+  const radioModeRef = useRef<'clips' | 'demo'>('clips');
+  const radioIndexRef = useRef<number>(0);
+  const radioRunIdRef = useRef<number>(0);
+  const radioPlayedAnyRef = useRef<boolean>(false);
+  const radioClipsRef = useRef<RadioClipItem[]>(radioClips);
+  radioClipsRef.current = radioClips;
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(
+    () => typeof navigator !== 'undefined' && Boolean(navigator.userActivation?.hasBeenActive),
+  );
+  const phoneRingStopRef = useRef<(() => void) | null>(null);
+  const phoneRingDelayTimerRef = useRef<number | null>(null);
+  const phoneRingSettleTimerRef = useRef<number | null>(null);
+  const rungSignatureRef = useRef<string | null>(null);
+
+  const dismissPhoneRingTutor = () => {
+    setPhoneRingTutorSeen(true);
+    try {
+      window.localStorage.setItem(getScopedName('aangan_phone_ring_tutor_seen_v1'), '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    const unsubscribe = subscribeGlobalAudioRecording(setIsRecordingAudio);
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      setIsPageHidden(document.visibilityState !== 'visible');
+    };
+    const markHidden = () => {
+      setIsPageHidden(true);
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('pagehide', markHidden);
+    document.addEventListener('freeze', markHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('pagehide', markHidden);
+      document.removeEventListener('freeze', markHidden);
+    };
+  }, []);
+
+  const prevTourPausedRef = useRef(tourPaused);
+  useEffect(() => {
+    const wasPaused = prevTourPausedRef.current;
+    prevTourPausedRef.current = tourPaused;
+    if (tourPaused && !wasPaused && !isMemberRoom) {
+      setZoomFocusLabel(null);
+      setResetViewNonce((n) => n + 1);
+    }
+  }, [tourPaused, isMemberRoom]);
 
   useEffect(() => {
     const updated = recordDailyVisitCheckIn();
@@ -235,6 +357,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   useEffect(() => {
     setZoomFocusLabel(null);
     setSelectedMenuMemberId(null);
+    setTvSlideshowActive(false);
   }, [effectiveRoomKey]);
 
   useEffect(() => {
@@ -494,6 +617,318 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
     }, 2400);
   };
 
+  const unheardVoiceNotes = useMemo(
+    () => voiceNotes.filter((note) => !heardVoiceNoteIds?.has(note.id)),
+    [voiceNotes, heardVoiceNoteIds],
+  );
+  const unheardCount = !isMemberRoom ? unheardVoiceNotes.length : 0;
+  const unheardSignature = useMemo(
+    () => unheardVoiceNotes.map((note) => note.id).join('|'),
+    [unheardVoiceNotes],
+  );
+
+  useEffect(() => {
+    if (audioUnlocked) return;
+    const unlock = () => setAudioUnlocked(true);
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('touchstart', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+    };
+  }, [audioUnlocked]);
+
+  const roomAudioBlocked = Boolean(
+    !bubbleVoiceEnabled ||
+      isMemberRoom ||
+      externalModalOpen ||
+      avatarPanelOpen ||
+      selectedItem ||
+      selectedMenuMember ||
+      editingPet ||
+      phoneModalOpen ||
+      phoneEditMember ||
+      tourPaused ||
+      viewportUnavailable ||
+      isRecordingAudio ||
+      isPageHidden,
+  );
+  const roomAudioBlockedRef = useRef<boolean>(roomAudioBlocked);
+  roomAudioBlockedRef.current = roomAudioBlocked;
+
+  const stopRadio = () => {
+    radioRunIdRef.current += 1;
+    if (radioStopSynthRef.current) {
+      radioStopSynthRef.current();
+      radioStopSynthRef.current = null;
+    }
+    const current = radioAudioRef.current;
+    radioAudioRef.current = null;
+    if (current) {
+      current.onended = null;
+      current.onerror = null;
+      try {
+        current.pause();
+        current.removeAttribute('src');
+        current.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    releaseAudioChannel('radio');
+    setRadioPlaying(false);
+    setRadioSpeakerName(null);
+    setRadioTrackPos(null);
+  };
+
+  const stopRadioRef = useRef(stopRadio);
+  stopRadioRef.current = stopRadio;
+
+  const playDemoRadioAt = (stationIndex: number, runId: number) => {
+    if (runId !== radioRunIdRef.current || roomAudioBlockedRef.current) {
+      if (runId === radioRunIdRef.current) stopRadio();
+      return;
+    }
+    if (radioStopSynthRef.current) {
+      radioStopSynthRef.current();
+      radioStopSynthRef.current = null;
+    }
+    const total = DEMO_RADIO_STATIONS.length;
+    const normalizedIdx = ((stationIndex % total) + total) % total;
+    const station = DEMO_RADIO_STATIONS[normalizedIdx];
+    radioModeRef.current = 'demo';
+    radioIndexRef.current = normalizedIdx;
+    radioStopSynthRef.current = playDemoRadioStation(normalizedIdx);
+    setRadioPlaying(true);
+    setRadioSpeakerName(station.label);
+    setRadioTrackPos({ index: normalizedIdx + 1, total });
+  };
+
+  const playRadioClipAt = (startIndex: number, runId: number) => {
+    if (runId !== radioRunIdRef.current || roomAudioBlockedRef.current) {
+      if (runId === radioRunIdRef.current) stopRadio();
+      return;
+    }
+    const clips = radioClipsRef.current;
+    if (clips.length === 0) {
+      if (isDemo) {
+        playDemoRadioAt(0, runId);
+        return;
+      }
+      stopRadio();
+      showGiftNotice(t('radio.noVoiceNotes'));
+      return;
+    }
+    if (startIndex >= clips.length) {
+      const playedAny = radioPlayedAnyRef.current;
+      radioIndexRef.current = 0;
+      if (!playedAny && isDemo) {
+        playDemoRadioAt(0, runId);
+        return;
+      }
+      stopRadio();
+      if (!playedAny) {
+        showGiftNotice(t('radio.noVoiceNotes'));
+      }
+      return;
+    }
+
+    const clip = clips[startIndex];
+    radioModeRef.current = 'clips';
+    radioIndexRef.current = startIndex;
+
+    const prevAudio = radioAudioRef.current;
+    if (prevAudio) {
+      prevAudio.onended = null;
+      prevAudio.onerror = null;
+      try {
+        prevAudio.pause();
+      } catch {
+        // Ignore cleanup errors
+      }
+      radioAudioRef.current = null;
+    }
+
+    const audio = new Audio(clip.audioSrc);
+    audio.preload = 'auto';
+    radioAudioRef.current = audio;
+
+    const advance = () => {
+      if (runId !== radioRunIdRef.current) return;
+      if (radioAudioRef.current === audio) {
+        radioAudioRef.current = null;
+      }
+      playRadioClipAt(startIndex + 1, runId);
+    };
+
+    audio.onended = () => {
+      radioPlayedAnyRef.current = true;
+      advance();
+    };
+    audio.onerror = () => {
+      advance();
+    };
+
+    setRadioPlaying(true);
+    setRadioSpeakerName(clip.speakerName);
+    setRadioTrackPos({ index: startIndex + 1, total: clips.length });
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          if (runId !== radioRunIdRef.current) {
+            try {
+              audio.pause();
+            } catch {
+              // Ignore cleanup errors
+            }
+            return;
+          }
+          radioPlayedAnyRef.current = true;
+        })
+        .catch((err) => {
+          if (runId !== radioRunIdRef.current) return;
+          if (err && typeof err === 'object' && 'name' in err && err.name === 'NotAllowedError') {
+            stopRadio();
+            return;
+          }
+          advance();
+        });
+    }
+  };
+
+  const handleToggleRadio = () => {
+    setAudioUnlocked(true);
+    if (radioPlaying) {
+      stopRadio();
+      return;
+    }
+    if (!bubbleVoiceEnabled) {
+      showGiftNotice(t('phone.mutedHint'));
+      return;
+    }
+    if (roomAudioBlocked) {
+      return;
+    }
+    const hasClips = radioClipsRef.current.length > 0;
+    if (!hasClips && !isDemo) {
+      showGiftNotice(t('radio.noVoiceNotes'));
+      return;
+    }
+    const nextRunId = radioRunIdRef.current + 1;
+    radioRunIdRef.current = nextRunId;
+    radioPlayedAnyRef.current = false;
+    claimAudioChannel('radio', () => stopRadioRef.current());
+    if (hasClips) {
+      playRadioClipAt(0, nextRunId);
+    } else {
+      playDemoRadioAt(0, nextRunId);
+    }
+  };
+
+  const handleSkipRadioNext = () => {
+    if (!radioPlaying) return;
+    const nextRunId = radioRunIdRef.current + 1;
+    radioRunIdRef.current = nextRunId;
+    if (radioModeRef.current === 'demo') {
+      playDemoRadioAt(radioIndexRef.current + 1, nextRunId);
+      return;
+    }
+    const clips = radioClipsRef.current;
+    if (clips.length === 0) return;
+    const nextIdx = (radioIndexRef.current + 1) % clips.length;
+    playRadioClipAt(nextIdx, nextRunId);
+  };
+
+  useEffect(() => {
+    if (roomAudioBlocked) {
+      stopRadioRef.current();
+    }
+  }, [roomAudioBlocked]);
+
+  useEffect(() => {
+    stopRadioRef.current();
+  }, [effectiveRoomKey]);
+
+  useEffect(() => {
+    return () => {
+      stopRadioRef.current();
+    };
+  }, []);
+
+  const clearPhoneRingTimers = () => {
+    if (phoneRingDelayTimerRef.current !== null) {
+      window.clearTimeout(phoneRingDelayTimerRef.current);
+      phoneRingDelayTimerRef.current = null;
+    }
+    if (phoneRingSettleTimerRef.current !== null) {
+      window.clearTimeout(phoneRingSettleTimerRef.current);
+      phoneRingSettleTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (roomAudioBlocked || unheardCount === 0) {
+      clearPhoneRingTimers();
+      phoneRingStopRef.current?.();
+      phoneRingStopRef.current = null;
+      setPhoneRingingActive(false);
+      return;
+    }
+    if (!audioUnlocked || !unheardSignature) {
+      return;
+    }
+    if (rungSignatureRef.current === unheardSignature) {
+      return;
+    }
+    rungSignatureRef.current = unheardSignature;
+    clearPhoneRingTimers();
+    phoneRingStopRef.current?.();
+    phoneRingStopRef.current = null;
+
+    // Brief 650ms settle so judges see the room and phone tutor before hearing the gentle 2-burst ring
+    phoneRingDelayTimerRef.current = window.setTimeout(() => {
+      phoneRingDelayTimerRef.current = null;
+      if (roomAudioBlockedRef.current) return;
+      setPhoneRingingActive(true);
+      phoneRingStopRef.current = playTelephoneRing(() => {
+        phoneRingStopRef.current = null;
+        phoneRingSettleTimerRef.current = window.setTimeout(() => {
+          phoneRingSettleTimerRef.current = null;
+          setPhoneRingingActive(false);
+        }, 650);
+      });
+    }, 650);
+  }, [roomAudioBlocked, unheardCount, audioUnlocked, unheardSignature]);
+
+  useEffect(() => {
+    return () => {
+      clearPhoneRingTimers();
+      phoneRingStopRef.current?.();
+      phoneRingStopRef.current = null;
+    };
+  }, []);
+
+  const tvSlideEntries = useMemo<TvSlideEntry[]>(() => {
+    if (houseMemoryPhotos && houseMemoryPhotos.length > 0) {
+      return houseMemoryPhotos;
+    }
+    return placedItems
+      .filter((item) => Boolean(item.pngDataUrl))
+      .map((item) => ({
+        id: item.id,
+        title: item.name,
+        imageUrl: item.pngDataUrl,
+      }));
+  }, [houseMemoryPhotos, placedItems]);
+
+  const handleToggleTvSlideshow = () => {
+    setTvSlideshowActive((prev) => !prev);
+  };
+
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col relative overflow-hidden">
       {/* Edge-to-Edge 3D Voxel Diorama Room */}
@@ -555,7 +990,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             isMemberRoom
               ? undefined
               : () => {
+                  dismissPhoneRingTutor();
                   setSelectedMenuMemberId(null);
+                  setPhoneInitialTab(unheardCount > 0 ? 'inbox' : 'directory');
                   setPhoneInitialMemberId(null);
                   setPhoneModalOpen(true);
                 }
@@ -572,6 +1009,16 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             setSelectedItemId(itemId);
           }}
           onFocusChange={setZoomFocusLabel}
+          phoneHasUnheard={unheardCount > 0}
+          phoneRingingActive={!isMemberRoom && phoneRingingActive}
+          phoneHintElementRef={isMemberRoom ? undefined : phoneHintRef}
+          tvSlides={tvSlideEntries}
+          tvSlideshowActive={!isMemberRoom && tvSlideshowActive}
+          onToggleTvSlideshow={isMemberRoom ? undefined : handleToggleTvSlideshow}
+          tvHintElementRef={isMemberRoom ? undefined : tvHintRef}
+          radioPlaying={!isMemberRoom && radioPlaying}
+          onToggleRadio={isMemberRoom ? undefined : handleToggleRadio}
+          radioHintElementRef={isMemberRoom ? undefined : radioHintRef}
           bubbleElementsRef={bubbleElementsRef}
           nameElementsRef={nameElementsRef}
           tourPaused={tourPaused}
@@ -581,6 +1028,203 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           isDemo={isDemo}
         />
 
+        {!isMemberRoom && !viewportUnavailable && !avatarPanelOpen && !tourPaused ? (
+          <>
+            <div
+              ref={phoneHintRef}
+              style={{ visibility: 'hidden' }}
+              className="absolute top-0 left-0 z-20 pointer-events-none select-none"
+            >
+              {unheardCount > 0 && !phoneRingTutorSeen && !phoneModalOpen ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  className="pointer-events-auto absolute bottom-full left-0 mb-2.5 w-[186px] sm:w-[210px] -ml-1 bg-[#f6f2e8] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18] p-2 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1 border-b border-[#d5cdba] pb-1">
+                    <span className="font-pixel-display text-[7px] text-[#8a5a00] uppercase truncate">
+                      {t('phone.ringCallout')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dismissPhoneRingTutor();
+                      }}
+                      className="bg-white border border-[#1d1b18] px-1 py-0.5 font-pixel-display text-[6px] text-[#1d1b18] cursor-pointer shrink-0 hover:bg-[#eae4d3]"
+                    >
+                      {t('phone.ringTutorDismiss')}
+                    </button>
+                  </div>
+                  <p className="font-pixel-body text-[15px] leading-tight text-[#1d1b18]">
+                    {t('phone.ringTutorBody')}
+                  </p>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -bottom-[7px] left-3 w-2.5 h-2.5 bg-[#f6f2e8] border-r-2 border-b-2 border-[#1d1b18] rotate-45"
+                  />
+                </div>
+              ) : null}
+
+              <div className="relative pointer-events-auto">
+                {unheardCount > 0 ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 border-2 ${
+                        phoneRingingActive
+                          ? 'border-[#f4b41b] animate-phone-ripple'
+                          : 'border-[#f4b41b]/85 animate-phone-ripple'
+                      }`}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 border-2 ${
+                        phoneRingingActive
+                          ? 'border-[#1d1b18] animate-phone-ripple-delay'
+                          : 'border-[#1d1b18]/45 animate-phone-ripple-delay'
+                      }`}
+                    />
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dismissPhoneRingTutor();
+                    setAudioUnlocked(true);
+                    setSelectedMenuMemberId(null);
+                    setSelectedItemId(null);
+                    setSelectedPetId(null);
+                    setPhoneInitialTab(unheardCount > 0 ? 'inbox' : 'directory');
+                    setPhoneInitialMemberId(null);
+                    setPhoneModalOpen(true);
+                  }}
+                  aria-label={
+                    unheardCount > 0
+                      ? `Open voice note inbox (${unheardCount} new)`
+                      : 'Open family phone'
+                  }
+                  title={unheardCount > 0 ? t('phone.ringCallout') : t('phone.modalTitle')}
+                  className={`relative flex items-center gap-1 border-2 border-[#1d1b18] px-1.5 py-1 shadow-[2px_2px_0_#1d1b18] cursor-pointer select-none ${
+                    unheardCount > 0
+                      ? phoneRingingActive
+                        ? 'bg-[#f4b41b] text-[#1d1b18] animate-phone-shake'
+                        : 'bg-[#f4b41b] text-[#1d1b18]'
+                      : 'bg-[#f6f2e8]/95 text-[#1d1b18] hover:bg-[#fff6d0]'
+                  }`}
+                >
+                  {unheardCount > 0 ? (
+                    <PixelChatNavIcon className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <PixelPhoneIcon className="w-3 h-3 shrink-0" />
+                  )}
+                  {unheardCount > 0 ? (
+                    <span className="font-pixel-display text-[7px] leading-none">
+                      {unheardCount}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+            </div>
+
+            <button
+              ref={tvHintRef}
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleToggleTvSlideshow();
+              }}
+              aria-label={t('tv.slideshow')}
+              title={t('tv.slideshow')}
+              aria-pressed={tvSlideshowActive}
+              style={{ visibility: 'hidden' }}
+              className={`absolute top-0 left-0 z-20 flex items-center justify-center border-2 border-[#1d1b18] px-1.5 py-1 shadow-[2px_2px_0_#1d1b18] cursor-pointer select-none ${
+                tvSlideshowActive
+                  ? 'bg-[#f4b41b] text-[#1d1b18]'
+                  : 'bg-[#f6f2e8]/95 text-[#1d1b18] hover:bg-[#fff6d0]'
+              }`}
+            >
+              <PixelTvIcon className="w-3 h-3 shrink-0" />
+            </button>
+
+            <button
+              ref={radioHintRef}
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleToggleRadio();
+              }}
+              aria-label={
+                radioPlaying && radioSpeakerName
+                  ? t('radio.speaking', { name: radioSpeakerName })
+                  : t('radio.title')
+              }
+              title={
+                radioPlaying && radioSpeakerName
+                  ? t('radio.speaking', { name: radioSpeakerName })
+                  : t('radio.title')
+              }
+              aria-pressed={radioPlaying}
+              style={{ visibility: 'hidden' }}
+              className={`absolute top-0 left-0 z-20 flex items-center gap-1 border-2 border-[#1d1b18] px-1.5 py-1 shadow-[2px_2px_0_#1d1b18] cursor-pointer select-none ${
+                radioPlaying
+                  ? 'bg-[#2a6f7f] text-[#f6f2e8] animate-pulse'
+                  : 'bg-[#e8f3f5] text-[#1d4f5b] hover:bg-[#d7ebef]'
+              }`}
+            >
+              <PixelRadioIcon className="w-3 h-3 shrink-0" />
+              <span className="font-pixel-display text-[6px] leading-none uppercase">
+                {radioPlaying ? t('radio.onAir') : t('radio.label')}
+              </span>
+            </button>
+          </>
+        ) : null}
+
+        {!isMemberRoom && !viewportUnavailable && radioPlaying && radioSpeakerName ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute top-[calc(max(8px,env(safe-area-inset-top))+44px)] left-1/2 -translate-x-1/2 z-30 flex items-center bg-[#2a6f7f] text-[#f6f2e8] border-2 border-[#1d1b18] max-w-[calc(100%-16px)] shadow-[2px_2px_0_#1d1b18]"
+          >
+            <div className="flex items-center gap-1.5 px-2 py-1 min-w-0">
+              <PixelRadioIcon className="w-3 h-3 shrink-0" />
+              <span className="font-pixel-display text-[6px] sm:text-[7px] uppercase truncate">
+                {t('radio.speaking', { name: radioSpeakerName })}
+              </span>
+              {radioTrackPos && radioTrackPos.total > 1 ? (
+                <span className="font-pixel-display text-[6px] text-[#cfe7ec] shrink-0 tabular-nums">
+                  {radioTrackPos.index}/{radioTrackPos.total}
+                </span>
+              ) : null}
+            </div>
+            {radioTrackPos && radioTrackPos.total > 1 ? (
+              <button
+                type="button"
+                onClick={handleSkipRadioNext}
+                className="border-l-2 border-[#1d1b18] px-2 py-1 font-pixel-display text-[7px] uppercase text-[#f6f2e8] hover:bg-[#225b68] cursor-pointer shrink-0"
+              >
+                {t('radio.next')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={stopRadio}
+              className="border-l-2 border-[#1d1b18] px-2 py-1 font-pixel-display text-[7px] uppercase bg-[#f6f2e8] text-[#b93524] hover:bg-[#eae4d3] cursor-pointer shrink-0"
+            >
+              {t('phone.stop')}
+            </button>
+          </div>
+        ) : null}
+
         <RoomSpeechBubbles
           bubbles={speechBubbles}
           roomCharacters={effectiveRoomCharacters}
@@ -589,6 +1233,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           nameElementsRef={nameElementsRef}
           hideNames={(avatarPanelOpen && isMemberRoom) || viewportUnavailable}
           hideAll={viewportUnavailable}
+          autoPlayDemoBubbles={Boolean(isDemo && !isMemberRoom)}
+          voiceEnabled={bubbleVoiceEnabled}
+          playbackBlocked={roomAudioBlocked}
           onDismissBubble={onDismissBubble ?? (() => {})}
         />
 
@@ -596,14 +1243,14 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute top-[calc(max(10px,env(safe-area-inset-top))+92px)] left-1/2 -translate-x-1/2 z-30 bg-[#1d1b18] text-[#f6f2e8] border-2 border-[#f4b41b] px-3 py-1.5 font-pixel-display text-[8px] uppercase whitespace-nowrap shadow-[2px_2px_0_#1d1b18]"
+            className="pointer-events-none absolute top-[calc(max(8px,env(safe-area-inset-top))+76px)] left-1/2 -translate-x-1/2 z-30 bg-[#1d1b18] text-[#f6f2e8] border-2 border-[#f4b41b] px-2.5 py-1 max-w-[calc(100%-24px)] font-pixel-display text-[8px] uppercase truncate shadow-[2px_2px_0_#1d1b18]"
           >
             {giftNotice}
           </div>
         ) : null}
 
         {/* Minimal Floating Top Bar */}
-        <header className="absolute inset-x-0 top-0 z-20 pointer-events-none px-2 sm:px-3 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-1.5 sm:gap-2">
+        <header className="absolute inset-x-0 top-0 z-20 pointer-events-none px-2 sm:px-3 pt-[max(8px,env(safe-area-inset-top))] flex items-center justify-between gap-1 sm:gap-2">
           <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 min-w-0">
             {onBackFromPersonalRoom ? (
               <button
@@ -611,13 +1258,19 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                 onClick={onBackFromPersonalRoom}
                 aria-label="Back to family list"
                 title="Back"
-                className="pixel-btn-surface min-h-[36px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer shrink-0"
+                className="pixel-btn-surface min-h-[34px] min-w-[32px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer shrink-0"
               >
-                <PixelBackIcon className="w-4 h-4" />
+                <PixelBackIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             ) : null}
-            <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] flex items-center min-w-0">
-              <h1 className="font-pixel-display text-[11px] sm:text-sm tracking-wider text-[#1d1b18] truncate">
+            <div
+              className={`bg-[#f6f2e8] border-2 border-[#1d1b18] px-2 sm:px-2.5 min-h-[34px] sm:min-h-[38px] flex items-center min-w-0 ${
+                onBackFromPersonalRoom
+                  ? 'max-w-[84px] min-[400px]:max-w-[132px] sm:max-w-none'
+                  : 'max-w-[132px] sm:max-w-none'
+              }`}
+            >
+              <h1 className="font-pixel-display text-[10px] sm:text-sm tracking-wide sm:tracking-wider text-[#1d1b18] truncate">
                 {roomOwnerName
                   ? roomOwnerName.toUpperCase()
                   : activePet
@@ -641,21 +1294,43 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               title={`Daily family check-in streak: ${dailyStreak.count} ${
                 dailyStreak.count === 1 ? 'day' : 'days'
               } (Best ${dailyStreak.bestCount})`}
-              className="bg-[#fff6d0] hover:bg-[#f4e4a3] border-2 border-[#1d1b18] px-1.5 sm:px-2 min-h-[36px] sm:min-h-[38px] flex items-center gap-1 font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer whitespace-nowrap shrink-0 tabular-nums shadow-[2px_2px_0_#1d1b18] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+              className="bg-[#fff6d0] hover:bg-[#f4e4a3] border-2 border-[#1d1b18] px-1.5 sm:px-2 min-h-[34px] sm:min-h-[38px] flex items-center gap-1 font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer whitespace-nowrap shrink-0 tabular-nums shadow-[2px_2px_0_#1d1b18] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
             >
-              <PixelFlameIcon className="w-3.5 h-3.5 shrink-0" />
+              <PixelFlameIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>{dailyStreak.count}D</span>
             </button>
+
+            {onToggleBubbleVoice ? (
+              <button
+                type="button"
+                onClick={onToggleBubbleVoice}
+                aria-label={bubbleVoiceEnabled ? t('room.muteVoices') : t('room.unmuteVoices')}
+                title={bubbleVoiceEnabled ? t('room.muteVoices') : t('room.unmuteVoices')}
+                aria-pressed={!bubbleVoiceEnabled}
+                className={`min-h-[34px] min-w-[32px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] cursor-pointer shrink-0 ${
+                  bubbleVoiceEnabled
+                    ? 'pixel-btn-surface text-[#1d1b18]'
+                    : 'bg-[#d5cdba] text-[#575045]'
+                }`}
+              >
+                {bubbleVoiceEnabled ? (
+                  <PixelSpeakerOnIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                ) : (
+                  <PixelSpeakerOffIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                )}
+              </button>
+            ) : null}
 
             {onOpenSettings ? (
               <button
                 type="button"
+                data-tour-id="settings"
                 onClick={onOpenSettings}
                 aria-label="Open settings"
                 title="Settings"
-                className="pixel-btn-surface min-h-[36px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
+                className="pixel-btn-surface min-h-[34px] min-w-[32px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
               >
-                <PixelGearIcon className="w-4 h-4" />
+                <PixelGearIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             ) : null}
 
@@ -664,9 +1339,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               onClick={() => setResetViewNonce((n) => n + 1)}
               aria-label="Reset 3D camera view"
               title="Reset View"
-              className="pixel-btn-surface min-h-[36px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
+              className="pixel-btn-surface min-h-[34px] min-w-[32px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
             >
-              <PixelResetViewIcon className="w-4 h-4" />
+              <PixelResetViewIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
 
             {isMemberRoom ? (
@@ -687,7 +1362,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                         setAvatarDraftPreview(null);
                       }
                     }}
-                    className={`min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 flex items-center border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] cursor-pointer shrink-0 whitespace-nowrap ${
+                    className={`min-h-[34px] sm:min-h-[38px] px-1.5 sm:px-2.5 flex items-center border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] cursor-pointer shrink-0 whitespace-nowrap ${
                       avatarPanelOpen
                         ? 'bg-[#1d1b18] text-[#f6f2e8]'
                         : 'pixel-btn-surface text-[#1d1b18]'
@@ -702,7 +1377,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                     onClick={onOpenMemberChat}
                     aria-label="Open chat"
                     title="Chat"
-                    className="pixel-btn-surface min-h-[36px] min-w-[36px] sm:min-h-[38px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
+                    className="pixel-btn-surface min-h-[34px] min-w-[32px] sm:min-h-[38px] px-1.5 sm:px-2.5 flex items-center justify-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
                   >
                     <PixelChatNavIcon className="w-3.5 h-3.5" />
                     <span className="hidden min-[420px]:inline">CHAT</span>
@@ -714,13 +1389,13 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         </header>
 
         {canGoHere || (zoomFocusLabel && !pendingItemName && !avatarPanelOpen) ? (
-          <div className="absolute top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-3 z-20 flex flex-col items-end gap-1.5">
+          <div className="absolute top-[calc(max(8px,env(safe-area-inset-top))+38px)] sm:top-[calc(max(10px,env(safe-area-inset-top))+46px)] right-2 sm:right-3 z-20 flex flex-col items-end gap-1">
             {canGoHere ? (
               <button
                 type="button"
                 disabled={movingHere}
                 onClick={handleGoHere}
-                className="pixel-btn-primary min-h-[36px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18]"
+                className="pixel-btn-primary min-h-[30px] sm:min-h-[36px] px-2 sm:px-3 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-60 shadow-[2px_2px_0_#1d1b18]"
               >
                 {movingHere ? 'MOVING...' : 'GO HERE'}
               </button>
@@ -733,9 +1408,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                   setZoomFocusLabel(null);
                   setResetViewNonce((n) => n + 1);
                 }}
-                className="pixel-btn-surface min-h-[36px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] flex items-center gap-1.5 whitespace-nowrap"
+                className="pixel-btn-surface min-h-[30px] sm:min-h-[36px] px-2 sm:px-3 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] flex items-center gap-1 sm:gap-1.5 whitespace-nowrap"
               >
-                <PixelBackIcon className="w-3.5 h-3.5" />
+                <PixelBackIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 <span>BACK TO ROOM</span>
               </button>
             ) : null}
@@ -898,9 +1573,9 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             </div>
           </div>
         ) : placedItems.length > 0 && onDeletePlacedItem ? (
-          <div className="absolute bottom-2 right-3 z-20 flex flex-col items-end gap-1.5">
+          <div className="absolute bottom-2 right-2 sm:right-3 z-20 flex flex-col items-end gap-1.5">
             {itemsPanelOpen ? (
-              <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2 w-[210px] max-h-[150px] overflow-y-auto flex flex-col gap-1.5">
+              <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2 w-[200px] sm:w-[210px] max-h-[140px] overflow-y-auto flex flex-col gap-1.5">
                 {placedItems.map((item) => (
                   <div
                     key={item.id}
@@ -933,7 +1608,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             <button
               type="button"
               onClick={() => setItemsPanelOpen((prev) => !prev)}
-              className="pixel-btn-surface min-h-[28px] px-2 font-pixel-display text-[7px] text-[#1d1b18] cursor-pointer"
+              className="pixel-btn-surface min-h-[26px] px-1.5 sm:px-2 font-pixel-display text-[7px] text-[#1d1b18] cursor-pointer"
             >
               {itemsPanelOpen ? 'HIDE' : `ITEMS (${placedItems.length})`}
             </button>
@@ -952,20 +1627,21 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         !tourPaused &&
         ((showAmmaHint && onOpenAmmaHint && !ammaHintHidden) ||
           (overdueCallTarget && !callNudgeHidden)) ? (
-          <div className="absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2">
+          <div className="absolute bottom-2 left-2 sm:bottom-3 sm:left-3 z-20 flex flex-col items-start gap-1.5 max-w-[calc(100%-86px)]">
             {overdueCallTarget && !callNudgeHidden ? (
-              <div className="flex items-center bg-[#b93524] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18]">
+              <div className="flex items-center max-w-full bg-[#b93524] border-2 border-[#1d1b18] shadow-[2px_2px_0_#1d1b18]">
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedMenuMemberId(null);
+                    setPhoneInitialTab('directory');
                     setPhoneInitialMemberId(overdueCallTarget.member.id);
                     setPhoneModalOpen(true);
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-2 font-pixel-display text-[8px] text-[#f6f2e8] uppercase cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1.5 font-pixel-display text-[7px] sm:text-[8px] text-[#f6f2e8] uppercase cursor-pointer min-w-0"
                 >
-                  <PixelPhoneIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>
+                  <PixelPhoneIcon className="w-3 h-3 shrink-0" />
+                  <span className="truncate">
                     {overdueCallTarget.days === null
                       ? `Call ${overdueCallTarget.member.name}`
                       : `${overdueCallTarget.days}d since ${overdueCallTarget.member.name}`}
@@ -975,7 +1651,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                   type="button"
                   onClick={() => setCallNudgeHidden(true)}
                   aria-label="Dismiss call reminder"
-                  className="border-l-2 border-[#1d1b18] px-2 py-2 font-pixel-display text-[8px] text-[#f6f2e8] cursor-pointer hover:bg-[#9c2b1c]"
+                  className="border-l-2 border-[#1d1b18] px-1.5 py-1.5 font-pixel-display text-[7px] sm:text-[8px] text-[#f6f2e8] cursor-pointer hover:bg-[#9c2b1c] shrink-0"
                 >
                   X
                 </button>
@@ -983,20 +1659,20 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             ) : null}
 
             {showAmmaHint && onOpenAmmaHint && !ammaHintHidden ? (
-              <div className="flex items-center bg-[#f4b41b] border-2 border-[#1d1b18] shadow-[3px_3px_0_#1d1b18]">
+              <div className="flex items-center max-w-full bg-[#f4b41b] border-2 border-[#1d1b18] shadow-[2px_2px_0_#1d1b18]">
                 <button
                   type="button"
                   onClick={onOpenAmmaHint}
-                  className="flex items-center gap-1.5 px-2.5 py-2 font-pixel-display text-[8px] text-[#1d1b18] uppercase cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1.5 font-pixel-display text-[7px] sm:text-[8px] text-[#1d1b18] uppercase cursor-pointer min-w-0"
                 >
-                  <PixelChatNavIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>Send Amma a message</span>
+                  <PixelChatNavIcon className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Send Amma a message</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setAmmaHintHidden(true)}
                   aria-label="Dismiss hint"
-                  className="border-l-2 border-[#1d1b18] px-2 py-2 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer hover:bg-[#e5a610]"
+                  className="border-l-2 border-[#1d1b18] px-1.5 py-1.5 font-pixel-display text-[7px] sm:text-[8px] text-[#1d1b18] cursor-pointer hover:bg-[#e5a610] shrink-0"
                 >
                   X
                 </button>
@@ -1027,9 +1703,15 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           claimedMemberId={claimedMemberId}
           isDemo={isDemo}
           voiceEnabled={voiceEnabled}
+          audioMuted={!bubbleVoiceEnabled}
+          initialTab={phoneInitialTab}
           initialMemberId={phoneInitialMemberId}
           recentMessagesByMember={recentMessagesByMember}
           recentMemoriesByMember={recentMemoriesByMember}
+          voiceNotes={voiceNotes}
+          heardVoiceNoteIds={heardVoiceNoteIds}
+          onMarkVoiceNoteHeard={onMarkVoiceNoteHeard}
+          onLeaveVoiceNote={onLeaveVoiceNote}
           onMarkCalled={onMarkCalled}
           onAddNumber={(member) => {
             if (!isDemo && onSaveMember) {
@@ -1038,6 +1720,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           }}
           onClose={() => {
             setPhoneModalOpen(false);
+            setPhoneInitialTab(null);
             setPhoneInitialMemberId(null);
           }}
         />

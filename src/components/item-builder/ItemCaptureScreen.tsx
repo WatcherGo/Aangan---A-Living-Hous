@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
+import { formatSarvamLanguageBadge, getSarvamLanguageName } from '../../types/family';
 import {
   CropRect,
   CutoutPreviewImage,
@@ -803,7 +804,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                 </div>
                 <div className="flex flex-col gap-0.5 min-w-0">
                   <span className="font-pixel-display text-[6px] text-[#575045] uppercase truncate">
-                    {entry.themeLabel} · {entry.creatorName}
+                    {entry.creatorName} · {getSarvamLanguageName(entry.languageCode) ?? entry.themeLabel}
                   </span>
                   <span className="font-pixel-body text-base leading-tight text-[#1d1b18] truncate">
                     {entry.title}
@@ -843,6 +844,9 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                   </div>
                   <div className="font-pixel-display text-[7px] text-[#575045] uppercase mt-1 truncate">
                     {roomLabelMap.get(item.roomId) ?? item.roomId} · {kindBadgeLabel(item)}
+                    {getSarvamLanguageName(item.story?.languageCode)
+                      ? ` · ${getSarvamLanguageName(item.story?.languageCode)}`
+                      : ''}
                   </div>
                 </div>
                 <button
@@ -882,10 +886,18 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
           >
             <div className="flex items-center justify-between gap-2 border-b border-[#1d1b18] pb-1.5">
               <div className="min-w-0">
-                <span className="font-pixel-display text-[7px] text-[#575045] uppercase block">
-                  {selectedAlbumEntry.themeLabel} · {selectedAlbumEntry.creatorName}
-                </span>
-                <h3 className="font-pixel-display text-[10px] text-[#1d1b18] uppercase truncate mt-0.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-pixel-display text-[7px] text-[#575045] uppercase">
+                    {selectedAlbumEntry.themeLabel} · {selectedAlbumEntry.creatorName}
+                  </span>
+                  <span
+                    lang={selectedAlbumEntry.languageCode}
+                    className="bg-[#d4deb3] border border-[#1d1b18] px-1.5 py-0.5 font-pixel-body text-sm leading-none text-[#1e2819] antialiased"
+                  >
+                    {formatSarvamLanguageBadge(selectedAlbumEntry.languageCode)}
+                  </span>
+                </div>
+                <h3 className="font-pixel-display text-[10px] text-[#1d1b18] uppercase truncate mt-1">
                   {selectedAlbumEntry.title}
                 </h3>
               </div>
@@ -910,7 +922,10 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
               </div>
             </div>
 
-            <p className="bg-white border border-[#1d1b18] p-2 font-pixel-body text-lg leading-snug text-[#1d1b18]">
+            <p
+              lang={selectedAlbumEntry.languageCode}
+              className="bg-white border border-[#1d1b18] p-2 font-pixel-body text-lg leading-snug text-[#1d1b18] antialiased"
+            >
               {selectedAlbumEntry.caption}
             </p>
 

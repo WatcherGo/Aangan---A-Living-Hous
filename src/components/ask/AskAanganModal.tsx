@@ -613,8 +613,9 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
     [applyPlanAction, claimedMemberId, clearCountdownTimer, maxChars, members],
   );
 
-  const { recording, transcribing, toggleRecording } = useVoiceRecorder({
+  const { recording, transcribing, remainingSeconds, toggleRecording } = useVoiceRecorder({
     maxDurationMs: 25000,
+    maxParts: 3,
     uploadAudio: async (audioBlob) => {
       const vocabulary = [
         ...members.map((member) => member.name),
@@ -629,15 +630,20 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
     },
     onTranscribed: (result) => {
       if (closedRef.current || !mountedRef.current) return;
-      setErrorMessage(null);
       const current = promptRef.current.trim();
-      const combined = (current ? `${current} ${result.transcript}` : result.transcript)
-        .trim()
-        .slice(0, maxChars);
+      const combined = (current ? `${current} ${result.transcript}` : result.transcript).trim();
+      if (!combined) return;
+
       setPromptText(combined);
-      if (combined) {
-        void runPlan(combined);
+      if (combined.length > maxChars) {
+        setErrorMessage(
+          `Message is ${combined.length}/${maxChars} characters. Edit it down to ${maxChars} characters before sending.`,
+        );
+        return;
       }
+
+      setErrorMessage(null);
+      void runPlan(combined);
     },
     onError: (message) => {
       if (closedRef.current || !mountedRef.current) return;
@@ -646,6 +652,8 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
   });
 
   const isBusy = planning || sending || transcribing;
+  const trimmedPrompt = promptText.trim();
+  const isOverCharLimit = trimmedPrompt.length > maxChars;
 
   const resetToInput = () => {
     clearCountdownTimer();
@@ -658,8 +666,14 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
 
   const handlePlanSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!promptText.trim() || isBusy || recording) return;
-    await runPlan(promptText);
+    if (!trimmedPrompt || isBusy || recording) return;
+    if (trimmedPrompt.length > maxChars) {
+      setErrorMessage(
+        `Message is ${trimmedPrompt.length}/${maxChars} characters. Edit it down to ${maxChars} characters before sending.`,
+      );
+      return;
+    }
+    await runPlan(trimmedPrompt);
   };
 
   const handlePickSendRecipient = (threadId: ChatThreadId) => {
@@ -876,7 +890,7 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
         onPointerDown={stopEvent}
         onPointerUp={stopEvent}
         onClick={stopEvent}
-        className="w-full sm:max-w-[480px] max-h-[82dvh] bg-[#f6f2e8] border-t-2 border-x-2 sm:border-2 border-[#1d1b18] sm:shadow-[5px_5px_0_#1d1b18] flex flex-col overflow-hidden"
+        className="w-full sm:max-w-[480px] max-h-[min(86dvh,calc(var(--app-vvh,100dvh)-16px))] bg-[#f6f2e8] border-t-2 border-x-2 sm:border-2 border-[#1d1b18] sm:shadow-[5px_5px_0_#1d1b18] flex flex-col overflow-hidden"
       >
         <header className="shrink-0 bg-[#eae4d3] border-b-2 border-[#1d1b18] px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -898,7 +912,15 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
           </button>
         </header>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-4 pb-[max(16px,env(safe-area-inset-bottom))] flex flex-col gap-3">
+        <div
+          onFocusCapture={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+              requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+            }
+          }}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 pb-[max(16px,env(safe-area-inset-bottom))] flex flex-col gap-3"
+        >
           {view.kind === 'sent' ? (
             <div className="flex flex-col gap-3">
               <div className="bg-[#d4deb3] border-2 border-[#1d1b18] p-3 flex flex-col gap-1">
@@ -1551,7 +1573,7 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
                   <span className="font-pixel-display text-[8px] text-[#575045]">
                     OR CUSTOM DATE &amp; TIME (LOCAL)
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <input
                       type="datetime-local"
                       value={view.customLocalValue}
@@ -1562,11 +1584,11 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
                           customLocalValue: event.target.value,
                         })
                       }
-                      className="flex-1 min-h-[42px] bg-white border-2 border-[#1d1b18] px-2 font-pixel-body text-xl text-[#1d1b18]"
+                      className="flex-1 min-w-0 min-h-[42px] bg-white border-2 border-[#1d1b18] px-2 font-pixel-body text-xl text-[#1d1b18]"
                     />
                     <button
                       type="submit"
-                      className="pixel-btn-surface min-h-[42px] px-3 font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer"
+                      className="pixel-btn-surface min-h-[42px] px-3 font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
                     >
                       NEXT
                     </button>
@@ -1755,23 +1777,41 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
                   Speak or type what you need: message someone, schedule a reminder, call a family member, or open a room.
                 </p>
 
-                <textarea
-                  rows={3}
-                  maxLength={maxChars}
-                  value={promptText}
-                  onChange={(event) => setPromptText(event.target.value)}
-                  disabled={isBusy}
-                  placeholder={
-                    recording
-                      ? 'Listening (auto-stops at 25s)...'
-                      : transcribing
-                        ? 'Transcribing speech...'
-                        : planning
-                          ? 'Planning action...'
-                          : 'e.g. Remind Amma at 8pm to take medicine, or Tell Appa I reached'
-                  }
-                  className="w-full bg-white border-2 border-[#1d1b18] p-2.5 font-pixel-body text-xl leading-snug text-[#1d1b18] placeholder:text-[#6b6356] resize-none focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
-                />
+                <div className="flex flex-col gap-1">
+                  <textarea
+                    rows={3}
+                    value={promptText}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setPromptText(nextValue);
+                      if (errorMessage && nextValue.trim().length <= maxChars) {
+                        setErrorMessage(null);
+                      }
+                    }}
+                    disabled={isBusy}
+                    placeholder={
+                      recording
+                        ? `Listening (${remainingSeconds ?? 75}s left)...`
+                        : transcribing
+                          ? 'Transcribing speech...'
+                          : planning
+                            ? 'Planning action...'
+                            : 'e.g. Remind Amma at 8pm to take medicine, or Tell Appa I reached'
+                    }
+                    className="w-full bg-white border-2 border-[#1d1b18] p-2.5 font-pixel-body text-xl leading-snug text-[#1d1b18] placeholder:text-[#6b6356] resize-none focus:outline-2 focus:outline-offset-1 focus:outline-[#1d1b18]"
+                  />
+                  {promptText.length > 0 ? (
+                    <div className="flex justify-end">
+                      <span
+                        className={`font-pixel-display text-[8px] ${
+                          isOverCharLimit ? 'text-[#b93524]' : 'text-[#575045]'
+                        }`}
+                      >
+                        {trimmedPrompt.length}/{maxChars}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
 
                 {errorMessage ? (
                   <div
@@ -1796,7 +1836,7 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
                     <PixelMicIcon className="w-4 h-4" />
                     <span>
                       {recording
-                        ? 'STOP'
+                        ? `STOP (${remainingSeconds ?? 75}S)`
                         : transcribing
                           ? 'HEARING...'
                           : 'VOICE'}
@@ -1805,7 +1845,7 @@ const TalkBottomSheet: React.FC<AskAanganModalProps> = ({
 
                   <button
                     type="submit"
-                    disabled={!promptText.trim() || isBusy || recording}
+                    disabled={!trimmedPrompt || isOverCharLimit || isBusy || recording}
                     className="pixel-btn-primary flex-1 min-h-[44px] px-3 font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer disabled:opacity-50"
                   >
                     {planning ? 'THINKING...' : 'GO'}

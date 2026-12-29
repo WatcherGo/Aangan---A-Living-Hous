@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { ConvexError } from 'convex/values';
 import { useI18n } from '../../i18n/I18nContext';
 import { ROOM_THEME_PRESETS } from '../../services/familyMembersStorage';
@@ -15,7 +15,9 @@ import {
   AvatarTraitStepBody,
   TOTAL_AVATAR_STEPS,
 } from '../sandbox/AvatarTraitControls';
-import { AvatarPreviewCanvas } from './AvatarPreviewCanvas';
+const AvatarPreviewCanvas = lazy(() =>
+  import('./AvatarPreviewCanvas').then((m) => ({ default: m.AvatarPreviewCanvas })),
+);
 
 export interface CreatedOnboardingMember {
   member: FamilyMember;
@@ -278,7 +280,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         aria-label={previewName}
         className="flex-1 min-h-[200px] relative bg-[#d4deb3] border-b-2 border-[#1d1b18] overflow-hidden"
       >
-        <AvatarPreviewCanvas traits={previewTraits} memberLabel={previewName} />
+        <Suspense fallback={<div className="w-full h-full bg-[#d4deb3]" />}>
+          <AvatarPreviewCanvas traits={previewTraits} memberLabel={previewName} />
+        </Suspense>
 
         <div className="absolute bottom-2.5 left-3 z-10 pointer-events-none bg-[#f6f2e8] border-2 border-[#1d1b18] px-2.5 py-1 max-w-[calc(100%-24px)]">
           <span className="font-pixel-display text-[8px] text-[#1d1b18] uppercase block truncate">

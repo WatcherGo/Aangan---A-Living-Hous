@@ -61,14 +61,14 @@ export const PixelBottomNavbar: React.FC<PixelBottomNavbarProps> = ({
         data-tour-id={id}
         onClick={() => onSelectTab(id)}
         aria-current={isActive ? 'page' : undefined}
-        className={`min-h-[54px] h-full px-1 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none transition-none border-t-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1d1b18] ${
+        className={`min-w-0 h-full px-0.5 py-1 flex flex-col items-center justify-center gap-0.5 overflow-hidden cursor-pointer select-none transition-none border-t-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1d1b18] ${
           isActive
             ? 'bg-[#1d1b18] text-[#f6f2e8] border-[#b93524]'
             : 'bg-[#f6f2e8] text-[#575045] border-transparent hover:bg-white hover:text-[#1d1b18]'
         }`}
       >
         <Icon className="w-5 h-5 shrink-0" />
-        <span className="font-pixel-display text-[8px] sm:text-[9px] tracking-wide leading-tight text-center max-w-full break-words">
+        <span className="block w-full truncate whitespace-nowrap font-pixel-display text-[8px] sm:text-[9px] tracking-normal sm:tracking-wide leading-tight text-center">
           {t(labelKey)}
         </span>
       </button>
@@ -77,10 +77,11 @@ export const PixelBottomNavbar: React.FC<PixelBottomNavbarProps> = ({
 
   return (
     <nav
+      data-bottom-nav="true"
       aria-label={t('nav.aria')}
       className="fixed bottom-0 inset-x-0 z-40 bg-[#f6f2e8] border-t-2 border-[#1d1b18] pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid grid-cols-5 gap-[2px] w-full bg-[#1d1b18] min-h-[56px]">
+      <div className="grid grid-cols-5 gap-[2px] w-full bg-[#1d1b18] h-[56px]">
         {LEFT_NAV_ITEMS.map(renderTab)}
 
         <button
@@ -91,14 +92,14 @@ export const PixelBottomNavbar: React.FC<PixelBottomNavbarProps> = ({
           aria-haspopup="dialog"
           aria-expanded={talkOpen}
           aria-label={t('nav.talk')}
-          className={`min-h-[54px] h-full px-1 py-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none transition-none border-t-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1d1b18] disabled:opacity-55 disabled:cursor-not-allowed ${
+          className={`min-w-0 h-full px-0.5 py-1 flex flex-col items-center justify-center gap-0.5 overflow-hidden cursor-pointer select-none transition-none border-t-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1d1b18] disabled:opacity-55 disabled:cursor-not-allowed ${
             talkOpen
               ? 'bg-[#1d1b18] text-[#f4b41b] border-[#f4b41b]'
               : 'bg-[#f4b41b] text-[#1d1b18] border-[#f4b41b] hover:bg-[#e5a610] active:bg-[#d4970c]'
           }`}
         >
           <PixelMicIcon className="w-5 h-5 shrink-0" />
-          <span className="font-pixel-display text-[8px] sm:text-[9px] tracking-wide leading-tight text-center max-w-full break-words">
+          <span className="block w-full truncate whitespace-nowrap font-pixel-display text-[8px] sm:text-[9px] tracking-normal sm:tracking-wide leading-tight text-center">
             {t('nav.talk')}
           </span>
         </button>

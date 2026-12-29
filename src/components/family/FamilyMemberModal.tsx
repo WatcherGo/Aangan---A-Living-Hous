@@ -133,14 +133,20 @@ export const FamilyMemberModal: React.FC<FamilyMemberModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#1d1b18]/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#1d1b18]/60 flex flex-col items-center p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={isNew ? 'Add family member' : 'Edit family member'}
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm bg-[#f6f2e8] border-2 border-[#1d1b18] p-4 flex flex-col gap-3 shadow-[5px_5px_0_#1d1b18] max-h-[88dvh] overflow-y-auto"
+        onFocusCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+            requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+          }
+        }}
+        className="w-full max-w-sm bg-[#f6f2e8] border-2 border-[#1d1b18] p-3.5 sm:p-4 flex flex-col gap-3 shadow-[5px_5px_0_#1d1b18] my-auto max-h-[min(88dvh,calc(var(--app-vvh,100dvh)-16px))] overflow-y-auto overscroll-contain"
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-pixel-display text-[11px] text-[#1d1b18] uppercase">

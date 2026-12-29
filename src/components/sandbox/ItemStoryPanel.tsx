@@ -2,7 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nContext';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
 import { transcribeAudioClip, translateAndSpeakMessage } from '../../services/sarvamService';
-import { SARVAM_LANGUAGES, SarvamLanguageCode } from '../../types/family';
+import {
+  claimAudioChannel,
+  releaseAudioChannel,
+} from '../../utils/roomAudioController';
+import {
+  formatSarvamLanguageBadge,
+  SARVAM_LANGUAGES,
+  SarvamLanguageCode,
+} from '../../types/family';
 import { ItemVoiceStory, PlacedRoomItem } from '../../types/itemCapture';
 import {
   PixelCloseIcon,
@@ -20,12 +28,14 @@ interface ItemStoryPanelProps {
   onDeleteItem: (id: string) => void;
 }
 
-function resolveDefaultLanguage(languageCode?: string): SarvamLanguageCode {
-  if (languageCode) {
-    const matched = SARVAM_LANGUAGES.find((lang) => lang.code === languageCode);
-    if (matched) return matched.code;
+function resolveDefaultTargetLanguage(
+  storyLanguageCode: string | undefined,
+  uiLanguageCode: SarvamLanguageCode,
+): SarvamLanguageCode {
+  if (storyLanguageCode && storyLanguageCode !== uiLanguageCode) {
+    return uiLanguageCode;
   }
-  return 'hi-IN';
+  return uiLanguageCode === 'en-IN' ? 'hi-IN' : 'en-IN';
 }
 
 export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
@@ -36,9 +46,9 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   onSaveStory,
   onDeleteItem,
 }) => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const [targetLanguage, setTargetLanguage] = useState<SarvamLanguageCode>(() =>
-    resolveDefaultLanguage(item.story?.languageCode),
+    resolveDefaultTargetLanguage(item.story?.languageCode, language),
   );
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [loadingOriginal, setLoadingOriginal] = useState(false);
@@ -46,6 +56,7 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
   const [loadingTranslate, setLoadingTranslate] = useState(false);
   const [playingTranslate, setPlayingTranslate] = useState(false);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [playingLocal, setPlayingLocal] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -54,16 +65,25 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
 
   const stopAudio = useCallback(() => {
     playRequestIdRef.current += 1;
+    releaseAudioChannel('story-panel');
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
       audioRef.current = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speech synthesis cancellation errors
+      }
+    }
     setPlayingOriginal(false);
     setLoadingOriginal(false);
     setPlayingTranslate(false);
     setLoadingTranslate(false);
+    setPlayingLocal(false);
   }, []);
 
   useEffect(() => {
@@ -78,11 +98,12 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     stopAudio();
     setTranslatedText(null);
     setErrorMessage(null);
-    setTargetLanguage(resolveDefaultLanguage(item.story?.languageCode));
-  }, [item.id, item.story?.languageCode, stopAudio]);
+    setTargetLanguage(resolveDefaultTargetLanguage(item.story?.languageCode, language));
+  }, [item.id, item.story?.languageCode, language, stopAudio]);
 
   const { recording, transcribing, toggleRecording } = useVoiceRecorder({
     maxDurationMs: 25000,
+    maxParts: 1,
     uploadAudio: async (audioBlob) => {
       const result = await transcribeAudioClip(audioBlob);
       const clipped = result.transcript.trim().slice(0, maxChars);
@@ -161,6 +182,7 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     if (!audioUrl) return;
 
     stopAudio();
+    claimAudioChannel('story-panel', stopAudio);
     setErrorMessage(null);
     setLoadingOriginal(true);
     const reqId = playRequestIdRef.current;
@@ -215,6 +237,7 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     if (!transcript) return;
 
     stopAudio();
+    claimAudioChannel('story-panel', stopAudio);
     setErrorMessage(null);
     setLoadingTranslate(true);
     const reqId = playRequestIdRef.current;
@@ -263,6 +286,58 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
     }
   };
 
+  const handleListenLocalClick = () => {
+    if (playingLocal) {
+      stopAudio();
+      return;
+    }
+    const transcript = item.story?.transcript?.trim();
+    if (!transcript || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return;
+    }
+
+    stopAudio();
+    claimAudioChannel('story-panel', stopAudio);
+    setErrorMessage(null);
+    const reqId = playRequestIdRef.current;
+
+    try {
+      const synth = window.speechSynthesis;
+      const utterance = new SpeechSynthesisUtterance(transcript);
+      const targetLang =
+        item.story?.languageCode && item.story.languageCode !== 'unknown'
+          ? item.story.languageCode
+          : 'en-IN';
+      utterance.lang = targetLang;
+      const voices = synth.getVoices?.() ?? [];
+      const langPrefix = targetLang.split('-')[0].toLowerCase();
+      const matchedVoice =
+        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ??
+        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      if (matchedVoice) {
+        utterance.voice = matchedVoice;
+      }
+
+      utterance.onend = () => {
+        if (mountedRef.current && playRequestIdRef.current === reqId) {
+          setPlayingLocal(false);
+        }
+      };
+      utterance.onerror = () => {
+        if (mountedRef.current && playRequestIdRef.current === reqId) {
+          setPlayingLocal(false);
+        }
+      };
+
+      setPlayingLocal(true);
+      synth.speak(utterance);
+    } catch {
+      if (mountedRef.current) {
+        setPlayingLocal(false);
+      }
+    }
+  };
+
   const handleDelete = () => {
     stopAudio();
     onDeleteItem(item.id);
@@ -275,6 +350,18 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
 
   const hasStory = Boolean(item.story?.transcript?.trim());
   const hasOriginalAudio = Boolean(item.voiceAudioUrl);
+  const canSpeakLocal =
+    hasStory &&
+    !hasOriginalAudio &&
+    !voiceEnabled &&
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window;
+  const storyLanguageCode =
+    item.story?.languageCode && item.story.languageCode !== 'unknown'
+      ? item.story.languageCode
+      : undefined;
+  const storyLanguageBadge = formatSarvamLanguageBadge(storyLanguageCode);
+  const authorName = item.story?.recordedByName || item.creatorName;
   const canEditVoice = item.canEditVoice !== false;
   const canDelete = item.canDelete !== false;
   const busySaving = transcribing || uploadingAudio;
@@ -285,20 +372,27 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
       aria-label={`Voice story for ${item.name}`}
       className="absolute bottom-2 inset-x-3 z-30 bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2 max-w-[420px] sm:left-auto sm:right-3 sm:w-[356px]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[#1d1b18] pb-1.5">
-        <div className="flex items-center gap-1.5 min-w-0">
+      <div className="flex items-start justify-between gap-2 border-b border-[#1d1b18] pb-1.5">
+        <div className="flex flex-col gap-1 min-w-0">
           <span className="font-pixel-display text-[9px] text-[#1d1b18] uppercase truncate">
             {item.name}
           </span>
-          {item.story?.languageCode && item.story.languageCode !== 'unknown' ? (
-            <span className="bg-[#d5cdba] border border-[#1d1b18] px-1 py-0.5 font-pixel-display text-[6px] text-[#1d1b18] uppercase shrink-0">
-              {item.story.languageCode}
-            </span>
-          ) : null}
-          {item.story?.recordedByName ? (
-            <span className="font-pixel-body text-sm leading-none text-[#575045] truncate shrink-0">
-              {t('story.recordedBy', { name: item.story.recordedByName })}
-            </span>
+          {(storyLanguageBadge || authorName) ? (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {storyLanguageBadge ? (
+                <span
+                  lang={storyLanguageCode}
+                  className="bg-[#d4deb3] border border-[#1d1b18] px-1.5 py-0.5 font-pixel-body text-sm leading-none text-[#1e2819] antialiased shrink-0"
+                >
+                  {storyLanguageBadge}
+                </span>
+              ) : null}
+              {authorName ? (
+                <span className="font-pixel-body text-sm leading-none text-[#575045] truncate">
+                  {t('story.recordedBy', { name: authorName })}
+                </span>
+              ) : null}
+            </div>
           ) : null}
         </div>
         <button
@@ -322,9 +416,12 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
             />
           </div>
         ) : null}
-        <div className="flex-1 min-w-0 bg-white border border-[#1d1b18] px-2 py-1.5 max-h-[88px] overflow-y-auto">
+        <div className="flex-1 min-w-0 bg-white border border-[#1d1b18] px-2 py-1.5 max-h-[96px] overflow-y-auto">
           {hasStory ? (
-            <p className="font-pixel-body text-base leading-snug text-[#1d1b18] break-words">
+            <p
+              lang={storyLanguageCode}
+              className="font-pixel-body text-base leading-snug text-[#1d1b18] break-words antialiased"
+            >
               {item.story?.transcript}
             </p>
           ) : (
@@ -333,7 +430,10 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
             </p>
           )}
           {translatedText ? (
-            <p className="font-pixel-body text-base leading-snug text-[#2f5d50] border-t border-[#d5cdba] mt-1 pt-1 break-words">
+            <p
+              lang={targetLanguage}
+              className="font-pixel-body text-base leading-snug text-[#2f5d50] border-t border-[#d5cdba] mt-1 pt-1 break-words antialiased"
+            >
               {translatedText}
             </p>
           ) : null}
@@ -346,8 +446,8 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
         </p>
       ) : null}
 
-      {/* Original voice playback (no Sarvam quota required) + Translate & Play */}
-      {(hasOriginalAudio || (voiceEnabled && hasStory)) ? (
+      {/* Original voice playback + Demo listen + Translate & Play */}
+      {(hasOriginalAudio || canSpeakLocal || (voiceEnabled && hasStory)) ? (
         <div className="flex items-center gap-1.5 flex-wrap">
           {hasOriginalAudio ? (
             <button
@@ -369,6 +469,19 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
                     : t('story.playOriginal')}
               </span>
             </button>
+          ) : canSpeakLocal ? (
+            <button
+              type="button"
+              onClick={handleListenLocalClick}
+              className={`min-h-[32px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[7px] uppercase cursor-pointer ${
+                playingLocal
+                  ? 'bg-[#1d1b18] text-[#f6f2e8]'
+                  : 'bg-[#f4b41b] text-[#1d1b18]'
+              }`}
+            >
+              <PixelSpeakerOnIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>{playingLocal ? t('story.stopListen') : t('story.listen')}</span>
+            </button>
           ) : null}
 
           {voiceEnabled && hasStory ? (
@@ -381,11 +494,13 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
                   setTranslatedText(null);
                 }}
                 disabled={recording || busySaving}
-                className="min-h-[32px] flex-1 min-w-[92px] bg-white border-2 border-[#1d1b18] px-1.5 font-pixel-body text-base text-[#1d1b18] disabled:opacity-60"
+                className="min-h-[32px] flex-1 min-w-[92px] bg-white border-2 border-[#1d1b18] px-1.5 font-pixel-body text-base text-[#1d1b18] antialiased disabled:opacity-60"
               >
                 {SARVAM_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
-                    {lang.label}
+                    {lang.code === 'en-IN'
+                      ? lang.label
+                      : `${lang.label} (${lang.nativeLabel})`}
                   </option>
                 ))}
               </select>

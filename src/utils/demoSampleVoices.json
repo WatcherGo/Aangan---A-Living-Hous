@@ -1,0 +1,47 @@
+{
+  "amma": {
+    "speaker": "priya",
+    "languageCode": "en-IN",
+    "lines": [
+      { "file": "amma-0.mp3", "text": "Chai is ready, come sit!" },
+      { "file": "amma-1.mp3", "text": "Did you eat lunch today?" },
+      { "file": "amma-2.mp3", "text": "Come rest for a bit." }
+    ]
+  },
+  "dadi": {
+    "speaker": "priya",
+    "languageCode": "en-IN",
+    "lines": [
+      { "file": "dadi-0.mp3", "text": "So nice having us together!" },
+      { "file": "dadi-1.mp3", "text": "Come sit beside me, beta." },
+      { "file": "dadi-2.mp3", "text": "Tell me about your day!" }
+    ]
+  },
+  "diya": {
+    "speaker": "priya",
+    "languageCode": "en-IN",
+    "lines": [
+      { "file": "diya-0.mp3", "text": "Look at Pixi playing!" },
+      { "file": "diya-1.mp3", "text": "Movie night later today?" },
+      { "file": "diya-2.mp3", "text": "Save me some evening snacks!" }
+    ]
+  },
+  "appa": {
+    "speaker": "shubh",
+    "languageCode": "en-IN",
+    "lines": [
+      { "file": "appa-0.mp3", "text": "Wrapping up one email..." },
+      { "file": "appa-1.mp3", "text": "Tea break in ten minutes!" },
+      { "file": "appa-2.mp3", "text": "Checking tomorrow plans." }
+    ]
+  },
+  "aarav": {
+    "speaker": "shubh",
+    "languageCode": "en-IN",
+    "lines": [
+      { "file": "aarav-0.mp3", "text": "Just pushing one last fix!" },
+      { "file": "aarav-1.mp3", "text": "Almost done on my laptop!" },
+      { "file": "aarav-2.mp3", "text": "Joining everyone soon!" }
+    ]
+  }
+}

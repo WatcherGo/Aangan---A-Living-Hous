@@ -37,10 +37,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { language, languages, setLanguage, t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setCopied(false);
+    setSignOutError(null);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -65,10 +67,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSignOutClick = async () => {
     if (!onSignOut || signingOut) return;
+    setSignOutError(null);
     setSigningOut(true);
     try {
       await onSignOut();
       onClose();
+    } catch {
+      setSignOutError(t('auth.err.signOutFailed'));
     } finally {
       setSigningOut(false);
     }
@@ -214,6 +219,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               {t('tour.replay')}
             </button>
+          ) : null}
+
+          {signOutError ? (
+            <div
+              role="alert"
+              className="bg-[#fbe8e5] border-2 border-[#701c11] px-3 py-2 font-pixel-body text-lg leading-snug text-[#701c11]"
+            >
+              {signOutError}
+            </div>
           ) : null}
 
           {mode === 'account' && onSignOut ? (
