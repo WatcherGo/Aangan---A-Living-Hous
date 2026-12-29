@@ -263,18 +263,22 @@ function HouseWorkspace({
 }: HouseWorkspaceProps) {
   const { t, language, syncFromMemberLanguage } = useI18n();
   const isSyncedAccount = Boolean(syncedMemberAdapter);
-  const [onboardingDone, setOnboardingDone] = useState<boolean>(() =>
-    isSyncedAccount ? true : hasCompletedOnboarding(),
-  );
+  const [onboardingDone, setOnboardingDone] = useState<boolean>(() => {
+    if (isSyncedAccount) return true;
+    try {
+      window.localStorage.removeItem(getScopedName('aangan_onboarding_done_v1', 'demo'));
+    } catch {
+      // Ignore
+    }
+    return false;
+  });
   const [membersHydrated, setMembersHydrated] = useState<boolean>(() => isSyncedAccount);
   const [activeNavTab, setActiveNavTab] = useState<BottomNavTab>('home');
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string>(LIVING_ROOM_ID);
   const [chatMemberId, setChatMemberId] = useState<string | null>(null);
   const [savedPets, setSavedPets] = useState<SavedPet[]>([]);
-  const [localFamilyMembers, setLocalFamilyMembers] = useState<FamilyMember[]>(() =>
-    hasCompletedOnboarding() ? [] : SAMPLE_FAMILY_MEMBERS,
-  );
+  const [localFamilyMembers, setLocalFamilyMembers] = useState<FamilyMember[]>(() => []);
   const [localHousePets, setLocalHousePets] = useState<HousePet[]>(() =>
     syncedPetAdapter ? [] : getLocalHousePets(),
   );
@@ -2792,13 +2796,8 @@ export default function App({ hasConvex }: { hasConvex: boolean }) {
     };
   }, []);
 
-  if (!hasConvex) {
-    if (!hasChosenLanguage) {
-      return <LanguageSelectScreen onTryDemo={() => {}} />;
-    }
-    setActiveStorageScope('demo');
-    return <HouseWorkspace key="demo" mode="demo" hasConvex={false} />;
-  }
+  setActiveStorageScope('demo');
+  return <HouseWorkspace key="demo" mode="demo" hasConvex={false} />;
 
   return <ConvexGate />;
 }
