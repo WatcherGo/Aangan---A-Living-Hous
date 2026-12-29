@@ -12,6 +12,7 @@ import {
   PetSandboxCustomization,
 } from '../../types/customization';
 import {
+  CharacterPose,
   HumanAppearanceTraits,
   RoomCharacter,
   RoomColorOverrides,
@@ -31,7 +32,14 @@ import {
   buildWallFramePhotoMesh,
 } from './voxel/voxelMemoryMeshes';
 import { buildModelGroup } from './voxel/voxelModelBuilder';
-import { createVoxelResourceTracker } from './voxel/voxelMaterials';
+import {
+  claimSingleWebGLRenderer,
+  createVoxelResourceTracker,
+  getTargetPixelRatio,
+  isPhoneDevice,
+  isSoftwareWebGlRenderer,
+  releaseAndDisposeRenderer,
+} from './voxel/voxelMaterials';
 import { clampDeltaTime, shortestAngleDiff } from './voxel/voxelMath';
 import {
   createMultiPetSimulation,
@@ -44,7 +52,7 @@ import {
   SHELF_ORIGIN_X,
   SHELF_ORIGIN_Z,
 } from './voxel/voxelDisplayShelf';
-import { clampToOpenFloor, getFloorHeightAt } from './voxel/voxelRoomBounds';
+import { clampToOpenFloor, FLOOR_TOP_Y, getFloorHeightAt } from './voxel/voxelRoomBounds';
 import { buildVoxelRoom } from './voxel/voxelRoomBuilder';
 
 export type QuirkId = 'head_tilt' | 'happy_spin' | 'tail_wag' | 'quick_bounce';
@@ -88,6 +96,7 @@ interface SandboxRoomCanvasProps {
   onSelectOtherMember?: (memberId: string | null) => void;
   memberWaveEvent?: { memberId: string; nonce: number } | null;
   bubbleElementsRef?: React.MutableRefObject<Map<string, HTMLButtonElement>>;
+  nameElementsRef?: React.MutableRefObject<Map<string, HTMLDivElement>>;
   pets?: HousePet[];
   selectedPetId?: string | null;
   petActionEvent?: MultiPetActionEvent | null;
@@ -116,6 +125,8 @@ interface SandboxRoomCanvasProps {
   tourPaused?: boolean;
   tourTargetsActive?: boolean;
   onTourTargetsChange?: (targets: RoomTourTargets) => void;
+  onViewportUnavailableChange?: (unavailable: boolean) => void;
+  isDemo?: boolean;
 }
 
 type DayPeriod = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -220,20 +231,6 @@ function getDayPeriod(): DayPeriod {
   return 'night';
 }
 
-function detectSoftwareGl(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') as WebGL2RenderingContext | null;
-    if (!gl) return true;
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
-  } catch {
-    return true;
-  }
-}
-
 export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   roomKey = 'living-room',
   showPet = true,
@@ -247,6 +244,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   onSelectOtherMember,
   memberWaveEvent = null,
   bubbleElementsRef,
+  nameElementsRef,
   pets = DEFAULT_PETS_LIST,
   selectedPetId = null,
   petActionEvent = null,
@@ -269,6 +267,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   tourPaused = false,
   tourTargetsActive = false,
   onTourTargetsChange,
+  onViewportUnavailableChange,
+  isDemo = false,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -326,6 +326,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const placedItemsRef = useRef<PlacedRoomItem[]>(placedItems);
   placedItemsRef.current = placedItems;
+
+  const isDemoRef = useRef<boolean>(isDemo);
+  isDemoRef.current = isDemo;
 
   const placementActiveRef = useRef<boolean>(placementActive);
   placementActiveRef.current = placementActive;
@@ -386,6 +389,9 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
   const bubbleElementsRefRef = useRef(bubbleElementsRef);
   bubbleElementsRefRef.current = bubbleElementsRef;
 
+  const nameElementsRefRef = useRef(nameElementsRef);
+  nameElementsRefRef.current = nameElementsRef;
+
   const onOpenPhoneRef = useRef(onOpenPhone);
   onOpenPhoneRef.current = onOpenPhone;
 
@@ -397,6 +403,13 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
   const onTourTargetsChangeRef = useRef(onTourTargetsChange);
   onTourTargetsChangeRef.current = onTourTargetsChange;
+
+  const onViewportUnavailableChangeRef = useRef(onViewportUnavailableChange);
+  onViewportUnavailableChangeRef.current = onViewportUnavailableChange;
+
+  useEffect(() => {
+    onViewportUnavailableChangeRef.current?.(contextLost);
+  }, [contextLost]);
 
   const commandQueueRef = useRef<{
     petActions: { petId: string; type: MultiPetActionType }[];
@@ -438,7 +451,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
     const overrides = roomColorOverridesRef.current;
     const isLivingRoom = !overrides;
-    const isSoftwareGl = detectSoftwareGl();
+    const isSoftwareGl = isSoftwareWebGlRenderer();
+    const isPhone = isPhoneDevice();
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -447,22 +461,27 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
+        powerPreference: isPhone ? 'default' : 'high-performance',
       });
     } catch {
       setContextLost(true);
+      onViewportUnavailableChangeRef.current?.(true);
       return;
     }
 
+    claimSingleWebGLRenderer(renderer);
+    setContextLost(false);
+    onViewportUnavailableChangeRef.current?.(false);
+
     const initW = Math.max(container.clientWidth, 1);
     const initH = Math.max(container.clientHeight, 1);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(getTargetPixelRatio(isSoftwareGl, isPhone));
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isPhone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     renderer.domElement.className =
       'w-full h-full block touch-none outline-none cursor-grab active:cursor-grabbing';
     renderer.domElement.style.imageRendering = 'auto';
@@ -472,11 +491,35 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     );
     container.appendChild(renderer.domElement);
 
+    let frameId = 0;
+    let disposed = false;
+    let contextPaused = false;
+
+    const hideProjectedOverlays = () => {
+      const nameMap = nameElementsRefRef.current?.current;
+      if (nameMap) {
+        for (const el of nameMap.values()) {
+          el.style.visibility = 'hidden';
+        }
+      }
+      const bubbleMap = bubbleElementsRefRef.current?.current;
+      if (bubbleMap) {
+        for (const el of bubbleMap.values()) {
+          el.style.visibility = 'hidden';
+        }
+      }
+    };
+
     const handleContextLost = (e: Event) => {
       e.preventDefault();
+      if (disposed) return;
+      contextPaused = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      hideProjectedOverlays();
       setContextLost(true);
+      onViewportUnavailableChangeRef.current?.(true);
     };
-    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
     // Scene, Horizon Fog & Studio Environment
     const scene = new THREE.Scene();
@@ -502,8 +545,14 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const fog = new THREE.Fog(initialPreset.bg, 15, 36);
     scene.fog = fog;
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    let pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const buildRoomEnv = (pmrem: THREE.PMREMGenerator) => {
+      const envScene = new RoomEnvironment();
+      const rt = pmrem.fromScene(envScene, 0.04);
+      envScene.dispose();
+      return rt;
+    };
+    let envRT = buildRoomEnv(pmremGenerator);
     scene.environment = envRT.texture;
     scene.environmentIntensity = initialPreset.envIntensity;
 
@@ -582,7 +631,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const dirLight = new THREE.DirectionalLight(initialPreset.dirColor, initialPreset.dirIntensity);
     dirLight.position.set(...initialPreset.dirPos);
     dirLight.castShadow = !isSoftwareGl;
-    dirLight.shadow.mapSize.set(2048, 2048);
+    const shadowSize = isPhone ? 512 : 2048;
+    dirLight.shadow.mapSize.set(shadowSize, shadowSize);
     dirLight.shadow.camera.left = -5.5;
     dirLight.shadow.camera.right = 5.5;
     dirLight.shadow.camera.top = 5.5;
@@ -622,6 +672,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       memberId: string;
       active: boolean;
       isClaimedByMe: boolean;
+      pose: CharacterPose;
+      fixedYaw?: number;
       rig: VoxelHumanRefs;
       pos: THREE.Vector3;
       targetPos: THREE.Vector3;
@@ -673,9 +725,19 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         }
       }
 
+      const hasLaptopWorker = chars.some((char) => char.pose === 'work_laptop');
+      room.setStudyDeskVisible?.(hasLaptopWorker);
+
       for (const char of chars) {
-        const clamped = clampToOpenFloor(char.location.x, char.location.z, isLivingRoom);
-        const floorY = getFloorHeightAt(clamped.x, clamped.z, rugVisibleNow);
+        const pose: CharacterPose = char.pose ?? 'stand';
+        const fixedYaw = char.fixedYaw;
+        const skipFloorClamp = pose === 'sit_chair' || pose === 'work_laptop';
+        const resolved = skipFloorClamp
+          ? { x: char.location.x, z: char.location.z }
+          : clampToOpenFloor(char.location.x, char.location.z, isLivingRoom);
+        const floorY = skipFloorClamp
+          ? FLOOR_TOP_Y
+          : getFloorHeightAt(resolved.x, resolved.z, rugVisibleNow);
         const isMine =
           char.isClaimedByMe ||
           (claimedMemberIdRef.current !== null && char.memberId === claimedMemberIdRef.current);
@@ -683,22 +745,26 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
 
         if (!existing) {
           const rig = buildVoxelHuman(tracker, char.traits);
-          const initYaw = Math.atan2(camera.position.x - clamped.x, camera.position.z - clamped.z);
-          rig.rootGroup.position.set(clamped.x, floorY, clamped.z);
+          const initYaw =
+            fixedYaw ??
+            Math.atan2(camera.position.x - resolved.x, camera.position.z - resolved.z);
+          rig.rootGroup.position.set(resolved.x, floorY, resolved.z);
           rig.rootGroup.rotation.y = initYaw;
           scene.add(rig.rootGroup);
           humanActors.set(char.memberId, {
             memberId: char.memberId,
             active: true,
             isClaimedByMe: isMine,
+            pose,
+            fixedYaw,
             rig,
-            pos: new THREE.Vector3(clamped.x, floorY, clamped.z),
-            targetPos: new THREE.Vector3(clamped.x, floorY, clamped.z),
+            pos: new THREE.Vector3(resolved.x, floorY, resolved.z),
+            targetPos: new THREE.Vector3(resolved.x, floorY, resolved.z),
             yaw: initYaw,
             targetYaw: initYaw,
             isWalking: false,
-            lastSyncedX: clamped.x,
-            lastSyncedZ: clamped.z,
+            lastSyncedX: resolved.x,
+            lastSyncedZ: resolved.z,
           });
           continue;
         }
@@ -706,27 +772,36 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         const wasActive = existing.active;
         existing.active = true;
         existing.isClaimedByMe = isMine;
+        existing.pose = pose;
+        existing.fixedYaw = fixedYaw;
         existing.rig.applyTraits(char.traits);
         existing.rig.rootGroup.visible = true;
 
         const syncedMoved =
-          Math.hypot(clamped.x - existing.lastSyncedX, clamped.z - existing.lastSyncedZ) > 0.01;
-        existing.lastSyncedX = clamped.x;
-        existing.lastSyncedZ = clamped.z;
+          Math.hypot(resolved.x - existing.lastSyncedX, resolved.z - existing.lastSyncedZ) > 0.01;
+        existing.lastSyncedX = resolved.x;
+        existing.lastSyncedZ = resolved.z;
 
         if (!wasActive) {
-          const snapYaw = Math.atan2(camera.position.x - clamped.x, camera.position.z - clamped.z);
-          existing.pos.set(clamped.x, floorY, clamped.z);
-          existing.targetPos.set(clamped.x, floorY, clamped.z);
+          const snapYaw =
+            fixedYaw ??
+            Math.atan2(camera.position.x - resolved.x, camera.position.z - resolved.z);
+          existing.pos.set(resolved.x, floorY, resolved.z);
+          existing.targetPos.set(resolved.x, floorY, resolved.z);
           existing.yaw = snapYaw;
           existing.targetYaw = snapYaw;
           existing.isWalking = false;
           existing.rig.rootGroup.position.copy(existing.pos);
           existing.rig.rootGroup.rotation.y = snapYaw;
         } else if (syncedMoved) {
-          existing.targetPos.set(clamped.x, floorY, clamped.z);
-          const distToTarget = Math.hypot(clamped.x - existing.pos.x, clamped.z - existing.pos.z);
+          existing.targetPos.set(resolved.x, floorY, resolved.z);
+          const distToTarget = Math.hypot(resolved.x - existing.pos.x, resolved.z - existing.pos.z);
           existing.isWalking = distToTarget > 0.06;
+          if (!existing.isWalking && fixedYaw !== undefined) {
+            existing.targetYaw = fixedYaw;
+          }
+        } else if (!existing.isWalking && fixedYaw !== undefined) {
+          existing.targetYaw = fixedYaw;
         }
       }
 
@@ -1395,6 +1470,8 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       if (!myActor) return;
       effects.spawnRipple(pt.x, pt.z);
       const destY = getFloorHeightAt(pt.x, pt.z, rugOn);
+      myActor.pose = 'stand';
+      myActor.fixedYaw = undefined;
       myActor.targetPos.set(pt.x, destY, pt.z);
       myActor.isWalking = Math.hypot(pt.x - myActor.pos.x, pt.z - myActor.pos.z) > 0.06;
       onMoveClaimedCharacterRef.current?.(pt.x, pt.z);
@@ -1408,6 +1485,12 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     const handleVisibilityChange = () => {
       if (!document.hidden) {
         lastTime = performance.now();
+        if (contextPaused) {
+          const gl = renderer.getContext();
+          if (gl && !gl.isContextLost()) {
+            handleContextRestored();
+          }
+        }
       }
     };
 
@@ -1419,10 +1502,11 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const handleResize = () => {
+      if (disposed || contextPaused) return;
       const w = Math.max(container.clientWidth, 1);
       const h = Math.max(container.clientHeight, 1);
       const aspect = w / h;
-      const nextRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      const nextRatio = getTargetPixelRatio(isSoftwareGl, isPhoneDevice());
       camera.aspect = aspect;
       camera.fov = computeResponsiveFov(aspect);
       camera.updateProjectionMatrix();
@@ -1433,15 +1517,18 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     resizeObserver.observe(container);
 
     // Software WebGL pacing
-    let frameId = 0;
-    let disposed = false;
-
     const afterDraw = (cb: () => void) => {
+      if (disposed || contextPaused) return;
       const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || gl.isContextLost()) return;
       const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
       gl.flush();
       const poll = () => {
-        if (disposed) return;
+        if (disposed || contextPaused) {
+          if (sync && !gl.isContextLost()) gl.deleteSync(sync);
+          return;
+        }
+        if (gl.isContextLost()) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
@@ -1454,7 +1541,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
     };
 
     const tick = () => {
-      if (disposed) return;
+      if (disposed || contextPaused) return;
 
       const now = performance.now();
       const dt = clampDeltaTime((now - lastTime) / 1000);
@@ -1486,34 +1573,45 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         syncRoomCharacters(roomCharactersRef.current, rugVisible);
       }
 
-      if (room.setShelfPlacementHighlight) {
+      if (room.setShelfPlacementHighlight || room.setShelfEmptyFillers) {
         const showShelfSlots =
           placementActiveRef.current && placementSpotRef.current === 'shelf';
         const occupiedKeys = new Set<string>();
-        if (showShelfSlots) {
+        const occupiedSlotIds = new Set<string>();
+        if (showShelfSlots || isDemoRef.current) {
           for (const item of placedItemsRef.current) {
             if (item.spot !== 'shelf') continue;
             occupiedKeys.add(makeShelfSlotKey(item.x, item.y, item.z));
-            if (item.slotId && room.shelfSlots) {
-              const matchedSlot = room.shelfSlots.find((slot) => slot.id === item.slotId);
-              if (matchedSlot) {
-                occupiedKeys.add(matchedSlot.key);
+            if (item.slotId) {
+              occupiedSlotIds.add(item.slotId);
+              if (room.shelfSlots) {
+                const matchedSlot = room.shelfSlots.find((slot) => slot.id === item.slotId);
+                if (matchedSlot) {
+                  occupiedKeys.add(matchedSlot.key);
+                }
               }
             }
           }
         }
-        room.setShelfPlacementHighlight(showShelfSlots, occupiedKeys);
+        room.setShelfPlacementHighlight?.(showShelfSlots, occupiedKeys);
+        room.setShelfEmptyFillers?.(
+          isDemoRef.current && !showShelfSlots,
+          occupiedKeys,
+          occupiedSlotIds,
+        );
 
-        if (showShelfSlots && !lastShelfPlacementZoom) {
-          lastShelfPlacementZoom = true;
-          zoomToObject(
-            'SHELF',
-            new THREE.Vector3(SHELF_ORIGIN_X, SHELF_FOCUS_Y, SHELF_ORIGIN_Z),
-            new THREE.Vector3(SHELF_ORIGIN_X, 1.5, 1.45),
-          );
-        } else if (!showShelfSlots && lastShelfPlacementZoom) {
-          lastShelfPlacementZoom = false;
-          triggerCameraReset();
+        if (room.setShelfPlacementHighlight) {
+          if (showShelfSlots && !lastShelfPlacementZoom) {
+            lastShelfPlacementZoom = true;
+            zoomToObject(
+              'SHELF',
+              new THREE.Vector3(SHELF_ORIGIN_X, SHELF_FOCUS_Y, SHELF_ORIGIN_Z),
+              new THREE.Vector3(SHELF_ORIGIN_X, 1.5, 1.45),
+            );
+          } else if (!showShelfSlots && lastShelfPlacementZoom) {
+            lastShelfPlacementZoom = false;
+            triggerCameraReset();
+          }
         }
       }
 
@@ -1651,23 +1749,23 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           }
         }
         if (!actor.isWalking) {
-          actor.targetYaw = Math.atan2(
-            camera.position.x - actor.pos.x,
-            camera.position.z - actor.pos.z,
-          );
+          actor.targetYaw =
+            actor.fixedYaw !== undefined
+              ? actor.fixedYaw
+              : Math.atan2(camera.position.x - actor.pos.x, camera.position.z - actor.pos.z);
         }
       }
 
       for (let i = 0; i < activeHumans.length; i++) {
         const a = activeHumans[i];
-        if (a.isWalking) continue;
+        if (a.isWalking || a.pose !== 'stand') continue;
         for (let j = i + 1; j < activeHumans.length; j++) {
           const b = activeHumans[j];
-          if (b.isWalking) continue;
+          if (b.isWalking || b.pose !== 'stand') continue;
           const dx = b.pos.x - a.pos.x;
           const dz = b.pos.z - a.pos.z;
           const dist = Math.hypot(dx, dz);
-          const minDist = 0.68;
+          const minDist = 0.72;
           if (dist >= minDist) continue;
           const overlap = (minDist - dist) * 0.5;
           let nx = 0;
@@ -1689,13 +1787,20 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         }
       }
 
+      const humanFloorObstacles: { x: number; z: number }[] = [];
       for (const actor of activeHumans) {
-        actor.pos.y = getFloorHeightAt(actor.pos.x, actor.pos.z, rugVisible);
+        const isChairSeated = actor.pose === 'sit_chair' || actor.pose === 'work_laptop';
+        actor.pos.y = isChairSeated
+          ? FLOOR_TOP_Y
+          : getFloorHeightAt(actor.pos.x, actor.pos.z, rugVisible);
         actor.yaw += shortestAngleDiff(actor.yaw, actor.targetYaw) * Math.min(1, dt * 10);
         actor.rig.rootGroup.position.copy(actor.pos);
         actor.rig.rootGroup.rotation.y = actor.yaw;
         actor.rig.setSelected(selectedMemberIdRef.current === actor.memberId);
-        actor.rig.update(elapsed, dt, reducedMotion, actor.isWalking);
+        actor.rig.update(elapsed, dt, reducedMotion, actor.isWalking, actor.pose);
+        if (!isChairSeated) {
+          humanFloorObstacles.push({ x: actor.pos.x, z: actor.pos.z });
+        }
       }
 
       if (editorPreviewHuman && editorPreviewHuman.rootGroup.visible) {
@@ -1705,7 +1810,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           camera.position.x - editorPreviewHuman.rootGroup.position.x,
           camera.position.z - editorPreviewHuman.rootGroup.position.z,
         );
-        editorPreviewHuman.update(elapsed, dt, reducedMotion, false);
+        editorPreviewHuman.update(elapsed, dt, reducedMotion, false, 'stand');
       }
 
       // 2. Commands & Multi-Pet Simulation
@@ -1743,6 +1848,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           habitHistory: habitHistoryRef.current,
           cameraPosition: camera.position,
           selectedPetId: selectedPetIdRef.current,
+          humanObstacles: humanFloorObstacles,
         });
       } else {
         q.petActions.length = 0;
@@ -1825,18 +1931,30 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
         });
       }
 
-      const bubbleMap = bubbleElementsRefRef.current?.current;
-      if (bubbleMap && bubbleMap.size > 0) {
-        const viewW = container.clientWidth;
-        const viewH = container.clientHeight;
-        for (const [memberId, el] of bubbleMap) {
+      const viewW = container.clientWidth;
+      const viewH = container.clientHeight;
+      const nameTopYByMember = new Map<string, number>();
+
+      const nameMap = nameElementsRefRef.current?.current;
+      if (nameMap && nameMap.size > 0) {
+        for (const [memberId, el] of nameMap) {
           const actor = humanActors.get(memberId);
-          if (!actor || !actor.active || !actor.rig.rootGroup.visible || viewW <= 0 || viewH <= 0) {
+          if (
+            !actor ||
+            !actor.active ||
+            !actor.rig.rootGroup.visible ||
+            avatarFocusRef.current ||
+            viewW <= 0 ||
+            viewH <= 0
+          ) {
             el.style.visibility = 'hidden';
             continue;
           }
-          const scaleY = actor.rig.rootGroup.scale.y || 1;
-          bubbleProjVec.set(actor.pos.x, actor.pos.y + 1.92 * scaleY, actor.pos.z);
+          bubbleProjVec.set(
+            actor.pos.x,
+            actor.pos.y + actor.rig.getHeadAnchorLocalY() + 0.14,
+            actor.pos.z,
+          );
           bubbleProjVec.project(camera);
           if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
             el.style.visibility = 'hidden';
@@ -1844,9 +1962,42 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
           }
           const rawX = (bubbleProjVec.x * 0.5 + 0.5) * viewW;
           const rawY = (-bubbleProjVec.y * 0.5 + 0.5) * viewH;
-          const halfW = Math.min(96, Math.max(48, el.offsetWidth / 2));
-          const clampedX = Math.max(halfW + 8, Math.min(viewW - halfW - 8, rawX));
-          const clampedY = Math.max(el.offsetHeight + 62, Math.min(viewH - 16, rawY));
+          const nameH = el.offsetHeight || 20;
+          const halfW = Math.min(72, Math.max(24, el.offsetWidth / 2));
+          const clampedX = Math.max(halfW + 6, Math.min(viewW - halfW - 6, rawX));
+          const clampedY = Math.max(nameH + 54, Math.min(viewH - 12, rawY));
+          nameTopYByMember.set(memberId, clampedY - nameH);
+          el.style.visibility = 'visible';
+          el.style.transform = `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0) translate(-50%, -100%)`;
+        }
+      }
+
+      const bubbleMap = bubbleElementsRefRef.current?.current;
+      if (bubbleMap && bubbleMap.size > 0) {
+        for (const [memberId, el] of bubbleMap) {
+          const actor = humanActors.get(memberId);
+          if (!actor || !actor.active || !actor.rig.rootGroup.visible || viewW <= 0 || viewH <= 0) {
+            el.style.visibility = 'hidden';
+            continue;
+          }
+          bubbleProjVec.set(
+            actor.pos.x,
+            actor.pos.y + actor.rig.getHeadAnchorLocalY() + 0.34,
+            actor.pos.z,
+          );
+          bubbleProjVec.project(camera);
+          if (bubbleProjVec.z < -1 || bubbleProjVec.z > 1) {
+            el.style.visibility = 'hidden';
+            continue;
+          }
+          const rawX = (bubbleProjVec.x * 0.5 + 0.5) * viewW;
+          const rawY = (-bubbleProjVec.y * 0.5 + 0.5) * viewH;
+          const bubbleH = el.offsetHeight || 36;
+          const halfW = Math.min(96, Math.max(46, el.offsetWidth / 2));
+          const clampedX = Math.max(halfW + 6, Math.min(viewW - halfW - 6, rawX));
+          const nameTopY = nameTopYByMember.get(memberId);
+          const desiredBottomY = nameTopY !== undefined ? Math.min(rawY, nameTopY - 8) : rawY;
+          const clampedY = Math.max(bubbleH + 54, Math.min(viewH - 16, desiredBottomY));
           el.style.visibility = 'visible';
           el.style.transform = `translate3d(${Math.round(clampedX)}px, ${Math.round(clampedY)}px, 0) translate(-50%, -100%)`;
         }
@@ -1859,6 +2010,35 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       }
     };
 
+    const handleContextRestored = () => {
+      if (disposed) return;
+      const gl = renderer.getContext();
+      if (!gl || gl.isContextLost()) return;
+      try {
+        envRT.dispose();
+        pmremGenerator.dispose();
+        pmremGenerator = new THREE.PMREMGenerator(renderer);
+        envRT = buildRoomEnv(pmremGenerator);
+        scene.environment = envRT.texture;
+        renderer.setPixelRatio(getTargetPixelRatio(isSoftwareGl, isPhoneDevice()));
+        const w = Math.max(container.clientWidth, 1);
+        const h = Math.max(container.clientHeight, 1);
+        renderer.setSize(w, h);
+      } catch {
+        // Keep rendering with existing lights if PMREM rebuild fails
+      }
+      contextPaused = false;
+      lastTime = performance.now();
+      setContextLost(false);
+      onViewportUnavailableChangeRef.current?.(false);
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      frameId = requestAnimationFrame(tick);
+    };
+
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
     frameId = requestAnimationFrame(tick);
 
     return () => {
@@ -1869,6 +2049,7 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       controls.removeEventListener('start', handleControlsStart);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('dblclick', handleDblClick);
       window.removeEventListener('pointermove', handlePointerMove);
@@ -1886,25 +2067,32 @@ export const SandboxRoomCanvas: React.FC<SandboxRoomCanvasProps> = ({
       }
       builtItemsMap.clear();
       pendingItemIds.clear();
+      scene.clear();
       controls.dispose();
       tracker.disposeAll();
       envRT.dispose();
       pmremGenerator.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
+      releaseAndDisposeRenderer(renderer);
     };
   }, [roomKey, showPet, roomColorKey]);
 
   return (
     <div ref={mountRef} className="w-full h-full relative overflow-hidden bg-[#1b2133]">
       {contextLost && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#f6f2e8] p-4 text-center">
-          <p className="font-pixel-display text-[10px] text-[#1d1b18] leading-relaxed">
-            3D VIEWPORT PAUSED — RELOAD TO RESTORE WEBGL
+        <div
+          role="alert"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#f6f2e8] p-5 text-center"
+        >
+          <p className="font-pixel-display text-[10px] text-[#1d1b18] leading-relaxed max-w-[260px]">
+            3D VIEWPORT PAUSED — RESTORING WEBGL
           </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="pixel-btn-primary min-h-[40px] px-4 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] uppercase"
+          >
+            TAP TO RELOAD
+          </button>
         </div>
       )}
     </div>

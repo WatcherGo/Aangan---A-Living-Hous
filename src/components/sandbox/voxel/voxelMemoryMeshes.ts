@@ -100,8 +100,10 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
   let textureSource: HTMLImageElement | HTMLCanvasElement = image;
   let texW = srcW;
   let texH = srcH;
+  let hasTransparency = false;
 
-  // Trim transparent padding so the cutout rests flush on the wooden shelf board
+  // Trim transparent padding so cutouts rest flush on the shelf board;
+  // opaque rectangular photos render as framed tabletop memories.
   try {
     const maxSample = 512;
     const sampleScale = Math.min(1, maxSample / Math.max(srcW, srcH));
@@ -121,6 +123,9 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
       for (let y = 0; y < sh; y++) {
         for (let x = 0; x < sw; x++) {
           const alpha = data[(y * sw + x) * 4 + 3];
+          if (alpha < 240) {
+            hasTransparency = true;
+          }
           if (alpha >= 24) {
             if (x < minX) minX = x;
             if (x > maxX) maxX = x;
@@ -129,7 +134,7 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
           }
         }
       }
-      if (maxX >= minX && maxY >= minY) {
+      if (hasTransparency && maxX >= minX && maxY >= minY) {
         const cropW = maxX - minX + 1;
         const cropH = maxY - minY + 1;
         const trimmed = document.createElement('canvas');
@@ -148,7 +153,9 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
     // Fallback to untrimmed image if canvas pixel inspection is unavailable
   }
 
-  const { w, h } = fitBounds(texW, texH, SHELF_MAX_W, SHELF_MAX_H);
+  const maxW = hasTransparency ? SHELF_MAX_W : 0.36;
+  const maxH = hasTransparency ? SHELF_MAX_H : 0.31;
+  const { w, h } = fitBounds(texW, texH, maxW, maxH);
 
   const texture = new THREE.Texture(textureSource);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -158,21 +165,73 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
   texture.needsUpdate = true;
 
   const group = new THREE.Group();
+  const extraGeos: THREE.BufferGeometry[] = [];
+  const extraMats: THREE.Material[] = [];
 
   const cutoutGeo = new THREE.PlaneGeometry(w, h);
   const cutoutMat = new THREE.MeshStandardMaterial({
     map: texture,
-    transparent: true,
-    alphaTest: 0.2,
-    side: THREE.DoubleSide,
-    roughness: 0.78,
+    transparent: hasTransparency,
+    alphaTest: hasTransparency ? 0.2 : 0,
+    side: hasTransparency ? THREE.DoubleSide : THREE.FrontSide,
+    roughness: hasTransparency ? 0.78 : 0.56,
     metalness: 0.04,
   });
   const cutoutMesh = new THREE.Mesh(cutoutGeo, cutoutMat);
-  cutoutMesh.position.set(0, h / 2 + 0.004, 0);
-  cutoutMesh.castShadow = true;
-  cutoutMesh.receiveShadow = true;
-  group.add(cutoutMesh);
+
+  if (hasTransparency) {
+    cutoutMesh.position.set(0, h / 2 + 0.004, 0);
+    cutoutMesh.castShadow = true;
+    cutoutMesh.receiveShadow = true;
+    group.add(cutoutMesh);
+  } else {
+    const outerW = w + 0.06;
+    const outerH = h + 0.06;
+    const frameGeo = new THREE.BoxGeometry(outerW, outerH, 0.026);
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: '#5A3A24',
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+    const matGeo = new THREE.BoxGeometry(w + 0.026, h + 0.026, 0.03);
+    const matBoardMat = new THREE.MeshStandardMaterial({
+      color: '#F6F1E5',
+      roughness: 0.9,
+      metalness: 0.02,
+    });
+    const easelGeo = new THREE.BoxGeometry(0.055, outerH * 0.72, 0.018);
+    const easelMat = new THREE.MeshStandardMaterial({
+      color: '#D4A93E',
+      roughness: 0.36,
+      metalness: 0.65,
+    });
+    extraGeos.push(frameGeo, matGeo, easelGeo);
+    extraMats.push(frameMat, matBoardMat, easelMat);
+
+    const framePivot = new THREE.Group();
+    framePivot.position.set(0, outerH / 2 + 0.004, 0.015);
+    framePivot.rotation.x = -0.1;
+
+    const frameMesh = new THREE.Mesh(frameGeo, frameMat);
+    frameMesh.castShadow = true;
+    frameMesh.receiveShadow = true;
+    framePivot.add(frameMesh);
+
+    const matMesh = new THREE.Mesh(matGeo, matBoardMat);
+    matMesh.receiveShadow = true;
+    framePivot.add(matMesh);
+
+    cutoutMesh.position.set(0, 0, 0.017);
+    framePivot.add(cutoutMesh);
+
+    const easelMesh = new THREE.Mesh(easelGeo, easelMat);
+    easelMesh.position.set(0, -outerH * 0.14, -0.052);
+    easelMesh.rotation.x = 0.44;
+    easelMesh.castShadow = true;
+    framePivot.add(easelMesh);
+
+    group.add(framePivot);
+  }
 
   const hitGeo = new THREE.BoxGeometry(0.46, 0.5, 0.36);
   const hitMat = new THREE.MeshBasicMaterial({
@@ -189,6 +248,8 @@ export async function buildFlatShelfCutoutMesh(pngUrl: string): Promise<BuiltMem
     dispose: () => {
       cutoutGeo.dispose();
       cutoutMat.dispose();
+      for (const geo of extraGeos) geo.dispose();
+      for (const mat of extraMats) mat.dispose();
       hitGeo.dispose();
       hitMat.dispose();
       texture.dispose();

@@ -1000,3 +1000,20 @@ export const PixelHeartIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) =
   </svg>
 );
 
+export const PixelFlameIcon: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    shapeRendering="crispEdges"
+    className={`pixel-img ${className}`}
+    aria-hidden="true"
+  >
+    <rect x="7" y="1" width="2" height="2" fill="#e67e22" />
+    <rect x="6" y="3" width="4" height="2" fill="#e67e22" />
+    <rect x="4" y="5" width="8" height="3" fill="#d94e1f" />
+    <rect x="3" y="8" width="10" height="4" fill="#d94e1f" />
+    <rect x="5" y="12" width="6" height="2" fill="#b93524" />
+    <rect x="6" y="6" width="4" height="3" fill="#f4b41b" />
+    <rect x="6" y="9" width="4" height="3" fill="#fff6d0" />
+  </svg>
+);

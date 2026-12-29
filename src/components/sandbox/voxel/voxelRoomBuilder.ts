@@ -46,10 +46,16 @@ export interface VoxelRoomRefs {
   shelfHitBox?: THREE.Mesh;
   shelfSlots?: DisplayShelfSlot[];
   setShelfPlacementHighlight?: (active: boolean, occupiedKeys: Set<string>) => void;
+  setShelfEmptyFillers?: (
+    showFillers: boolean,
+    occupiedKeys: Set<string>,
+    occupiedSlotIds?: Set<string>,
+  ) => void;
   bedSpot: THREE.Vector3;
   bowlSpot: THREE.Vector3;
   windowSpot: THREE.Vector3;
   rugSpot: THREE.Vector3;
+  setStudyDeskVisible?: (visible: boolean) => void;
   applyDecorAndHouse: (decor: DecorCustomization, house: HouseCustomization) => void;
   updateDetails?: (elapsedSec: number, lightsOff: boolean, reducedMotion: boolean) => void;
 }
@@ -761,6 +767,86 @@ export function buildVoxelRoom(
   cornerShelfGroup.visible = !isLivingRoom;
   roomGroup.add(cornerShelfGroup);
 
+  // 10. Personal-room study desk, chair & open voxel laptop (toggled visible when member works on laptop)
+  let studyDeskGroup: THREE.Group | null = null;
+  if (!isLivingRoom) {
+    studyDeskGroup = new THREE.Group();
+    studyDeskGroup.visible = false;
+
+    const chairCushionMat = tracker.makeMat('#4D7A7C', { roughness: 0.92, map: pxTex.wovenFabric });
+    const laptopShellMat = tracker.makeMat('#6E7785', { roughness: 0.45 });
+    const laptopDarkMat = tracker.makeMat('#252830', { roughness: 0.7 });
+    const laptopScreenMat = tracker.makeMat('#A8DCFF', {
+      roughness: 0.35,
+      emissive: '#6EB8F5',
+      emissiveIntensity: 0.65,
+    });
+    const codeLineMat = tracker.makeMat('#F4B41B', {
+      roughness: 0.4,
+      emissive: '#F4B41B',
+      emissiveIntensity: 0.5,
+    });
+
+    // Study chair positioned at (-1.94, 0.04, 1.56), facing +X (yaw = 1.48)
+    const studyChair = new THREE.Group();
+    studyChair.position.set(-1.94, 0.04, 1.56);
+    studyChair.rotation.y = 1.48;
+    for (const lx of [-0.21, 0.21]) {
+      for (const lz of [-0.19, 0.19]) {
+        addBlock(studyChair, 0.06, 0.26, 0.06, lx, 0.13, lz, slabEarthMat);
+      }
+    }
+    addBlock(studyChair, 0.52, 0.05, 0.46, 0, 0.275, 0, tableMat);
+    addBlock(studyChair, 0.48, 0.11, 0.44, 0, 0.355, 0.02, chairCushionMat);
+    addBlock(studyChair, 0.5, 0.44, 0.06, 0, 0.56, -0.22, slabEarthMat);
+    addBlock(studyChair, 0.44, 0.34, 0.07, 0, 0.58, -0.17, chairCushionMat);
+    studyDeskGroup.add(studyChair);
+
+    // Compact wooden study desk 0.56m in front of chair
+    const studyDesk = new THREE.Group();
+    studyDesk.position.set(-1.38, 0.04, 1.61);
+    studyDesk.rotation.y = 1.48;
+    for (const lx of [-0.38, 0.38]) {
+      for (const lz of [-0.18, 0.18]) {
+        addBlock(studyDesk, 0.065, 0.56, 0.065, lx, 0.28, lz, slabEarthMat);
+      }
+    }
+    addBlock(studyDesk, 0.88, 0.05, 0.48, 0, 0.58, 0, tableMat);
+    addBlock(studyDesk, 0.72, 0.1, 0.4, 0, 0.5, 0, slabMidMat);
+    addBlock(studyDesk, 0.1, 0.035, 0.04, 0, 0.5, -0.21, bookGoldMat);
+
+    // Open Voxel Laptop angled toward seated member (-Z side of desk)
+    const laptopGroup = new THREE.Group();
+    laptopGroup.position.set(-0.02, 0.605, -0.06);
+    // Base chassis & dark keyboard deck
+    addBlock(laptopGroup, 0.36, 0.024, 0.25, 0, 0.012, 0, laptopShellMat);
+    addBlock(laptopGroup, 0.31, 0.008, 0.13, 0, 0.027, 0.01, laptopDarkMat, false, false);
+    addBlock(laptopGroup, 0.11, 0.006, 0.07, 0, 0.026, -0.08, slabMidMat, false, false);
+    // Hinged lid tilted back (+Z edge of base, facing -Z character)
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(0, 0.022, 0.12);
+    lidPivot.rotation.x = 0.26;
+    addBlock(lidPivot, 0.36, 0.24, 0.022, 0, 0.12, 0, laptopShellMat);
+    addBlock(lidPivot, 0.32, 0.2, 0.01, 0, 0.12, -0.011, laptopDarkMat, false, false);
+    addBlock(lidPivot, 0.29, 0.17, 0.008, 0, 0.12, -0.014, laptopScreenMat, false, false);
+    addBlock(lidPivot, 0.18, 0.022, 0.006, -0.03, 0.145, -0.018, codeLineMat, false, false);
+    addBlock(lidPivot, 0.14, 0.022, 0.006, -0.05, 0.105, -0.018, rugCreamMat, false, false);
+    // Subtle pixel emblem on outside lid so camera views read clearly
+    addBlock(lidPivot, 0.05, 0.05, 0.008, 0, 0.12, 0.013, rugCreamMat, false, false);
+    laptopGroup.add(lidPivot);
+    studyDesk.add(laptopGroup);
+
+    // Small ceramic mug on desk corner
+    const deskMug = new THREE.Group();
+    deskMug.position.set(0.31, 0.605, -0.05);
+    addBlock(deskMug, 0.09, 0.1, 0.09, 0, 0.05, 0, rugCreamMat);
+    addBlock(deskMug, 0.07, 0.015, 0.07, 0, 0.102, 0, slabEarthMat, false, false);
+    studyDesk.add(deskMug);
+
+    studyDeskGroup.add(studyDesk);
+    roomGroup.add(studyDeskGroup);
+  }
+
   const livingDetails = isLivingRoom
     ? buildLivingRoomDetails({
         roomGroup,
@@ -885,10 +971,16 @@ export function buildVoxelRoom(
     shelfHitBox: displayShelf?.shelfHitBox,
     shelfSlots: displayShelf?.slots,
     setShelfPlacementHighlight: displayShelf?.setPlacementHighlight,
+    setShelfEmptyFillers: displayShelf?.setEmptySlotFillers,
     bedSpot: new THREE.Vector3(-2.02, 0.34, -2.32),
     bowlSpot: new THREE.Vector3(1.55, 0.04, 1.86),
     windowSpot: new THREE.Vector3(-2.12, 0.04, 0.0),
     rugSpot: new THREE.Vector3(0.05, 0.08, 0.15),
+    setStudyDeskVisible: studyDeskGroup
+      ? (visible: boolean) => {
+          studyDeskGroup.visible = visible;
+        }
+      : undefined,
     applyDecorAndHouse,
     updateDetails: livingDetails?.update,
   };

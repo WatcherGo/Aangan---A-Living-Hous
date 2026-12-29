@@ -63,6 +63,7 @@ import {
   getLocalMemberLocationsMap,
   resolveMemberLocations,
   saveLocalMemberLocation,
+  setLocalDemoClaimedMemberId,
   StoredLocationsMap,
 } from './services/memberLocationsStorage';
 import {
@@ -72,13 +73,16 @@ import {
   setStoredDemoModeFlag,
 } from './services/storageScope';
 import {
-  buildDemoStarterMemory,
-  DEMO_STARTER_MEMORY_ID,
   getDemoSeededLastCalledAt,
   loadLocalLastCalledMap,
   saveLocalLastCalledTimestamp,
 } from './utils/callCadence';
 import {
+  buildDemoBuiltInMemories,
+  isBuiltInDemoMemoryId,
+} from './utils/demoMemories';
+import {
+  CharacterPose,
   DEFAULT_CHARACTER_SPOT,
   FamilyMember,
   HumanAppearanceTraits,
@@ -110,6 +114,49 @@ const NAV_TITLE_KEYS: Record<BottomNavTab, I18nKey> = {
   build: 'nav.build',
   family: 'nav.family',
 };
+
+interface DemoSpotPreset {
+  x: number;
+  z: number;
+  pose: CharacterPose;
+  fixedYaw?: number;
+}
+
+const DEMO_LIVING_ROOM_SPOTS: Record<string, DemoSpotPreset> = {
+  dadi: { x: -2.3, z: -1.86, pose: 'sit_chair', fixedYaw: 1.48 },
+  diya: { x: -1.73, z: 1.59, pose: 'sit_chair', fixedYaw: 2.34 },
+  amma: { x: 0.96, z: -0.92, pose: 'stand' },
+};
+
+const DEMO_LIVING_ROOM_FALLBACK_SPOTS: readonly DemoSpotPreset[] = [
+  { x: -0.82, z: 0.62, pose: 'sit_floor', fixedYaw: 0.92 },
+  { x: 1.46, z: 0.14, pose: 'stand' },
+  { x: -2.3, z: -1.46, pose: 'sit_chair', fixedYaw: 1.48 },
+];
+
+const DEMO_LAPTOP_ROOM_MEMBERS = new Set(['appa', 'aarav']);
+
+const DEMO_STUDY_DESK_SPOT: DemoSpotPreset = {
+  x: -1.94,
+  z: 1.56,
+  pose: 'work_laptop',
+  fixedYaw: 1.48,
+};
+
+const DEMO_SAMPLE_LINES: Record<string, readonly string[]> = {
+  amma: ['Chai is ready, come sit!', 'Did you eat lunch today?', 'Come rest for a bit.'],
+  dadi: ['So nice having us together!', 'Come sit beside me, beta.', 'Tell me about your day!'],
+  diya: ['Look at Pixi playing!', 'Movie night later today?', 'Save me some evening snacks!'],
+  appa: ['Wrapping up one email...', 'Tea break in ten minutes!', 'Checking tomorrow plans.'],
+  aarav: ['Just pushing one last fix!', 'Almost done on my laptop!', 'Joining everyone soon!'],
+};
+
+const DEFAULT_DEMO_SAMPLE_LINES: readonly string[] = [
+  'Lovely day at home!',
+  'Glad we are all together!',
+];
+
+const DEMO_SAMPLE_BUBBLE_PREFIX = 'demo-sample-';
 
 interface MemberSyncAdapter {
   members: FamilyMember[];
@@ -226,7 +273,9 @@ function HouseWorkspace({
   const [localLastCalledMap, setLocalLastCalledMap] = useState<Record<string, number>>(() =>
     loadLocalLastCalledMap(),
   );
-  const [demoStarterDismissed, setDemoStarterDismissed] = useState(false);
+  const [dismissedDemoMemoryIds, setDismissedDemoMemoryIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [speechBubbles, setSpeechBubbles] = useState<SpeechBubbleItem[]>([]);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourTargetsNeeded, setTourTargetsNeeded] = useState(false);
@@ -270,17 +319,29 @@ function HouseWorkspace({
           ...placedItems.filter((item) => item.spot !== 'wall' && item.spot !== 'shelf'),
         ]
       : placedItems;
-    const hasLeftFrame = baseItems.some(
-      (item) =>
-        item.roomId === LIVING_ROOM_ID &&
-        item.spot === 'wall' &&
-        item.slotId === 'frame_left',
-    );
-    if (isDemoHouse && !demoStarterDismissed && !hasLeftFrame) {
-      return [...baseItems, buildDemoStarterMemory()];
+    if (!isDemoHouse) {
+      return baseItems;
     }
-    return baseItems;
-  }, [syncedMemoryAdapter, placedItems, isDemoHouse, demoStarterDismissed]);
+    const memberIdSet = new Set(familyMembers.map((member) => member.id));
+    const demoBuiltIns = buildDemoBuiltInMemories().filter((demoItem) => {
+      if (dismissedDemoMemoryIds.has(demoItem.id)) return false;
+      if (demoItem.roomId !== LIVING_ROOM_ID && !memberIdSet.has(demoItem.roomId)) {
+        return false;
+      }
+      const slotTaken = baseItems.some((item) => {
+        if (item.roomId !== demoItem.roomId || item.spot !== demoItem.spot) return false;
+        if (demoItem.slotId && item.slotId) {
+          return item.slotId === demoItem.slotId;
+        }
+        return (
+          Math.hypot(item.x - demoItem.x, item.z - demoItem.z) < 0.08 &&
+          Math.abs(item.y - demoItem.y) < 0.08
+        );
+      });
+      return !slotTaken;
+    });
+    return [...baseItems, ...demoBuiltIns];
+  }, [syncedMemoryAdapter, placedItems, isDemoHouse, familyMembers, dismissedDemoMemoryIds]);
   const tourSessionKey = isDemoHouse
     ? houseScope
       ? `aangan_demo_tour_done_${houseScope}`
@@ -615,8 +676,12 @@ function HouseWorkspace({
   };
 
   const handleDeletePlacedItem = (id: string) => {
-    if (id === DEMO_STARTER_MEMORY_ID) {
-      setDemoStarterDismissed(true);
+    if (isBuiltInDemoMemoryId(id)) {
+      setDismissedDemoMemoryIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
       if (selectedRoomItemId === id) {
         setSelectedRoomItemId(null);
       }
@@ -639,7 +704,7 @@ function HouseWorkspace({
     story: ItemVoiceStory,
     audioBlob?: Blob,
   ) => {
-    if (id === DEMO_STARTER_MEMORY_ID) {
+    if (isBuiltInDemoMemoryId(id)) {
       throw new Error('Add your own memory photo to record a voice story.');
     }
     if (syncedMemoryAdapter?.memories.some((item) => item.id === id)) {
@@ -898,16 +963,38 @@ function HouseWorkspace({
 
   const handleSendGift = async (member: FamilyMember, giftType: GiftType, note: string) => {
     const trimmedNote = note.trim().slice(0, 120);
+    const giftOption = getGiftOption(giftType);
+    const bubbleText = trimmedNote
+      ? `${giftOption.label}: ${trimmedNote}`
+      : `Got your ${giftOption.label.toLowerCase()}!`;
+    const emitGiftBubble = () => {
+      setSpeechBubbles((prev) => [
+        ...prev.filter(
+          (b) =>
+            !b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX) && b.senderKey !== member.id,
+        ),
+        {
+          id: `gift-bubble-${member.id}-${Date.now()}`,
+          senderKey: member.id,
+          senderMemberId: member.id,
+          senderName: member.name,
+          text: bubbleText,
+          audioUrl: null,
+          createdAtMs: Date.now(),
+        },
+      ]);
+    };
+
     if (onSendGift) {
       await onSendGift({
         memberId: member.id,
         giftType,
         ...(trimmedNote ? { note: trimmedNote } : {}),
       });
+      emitGiftBubble();
       return;
     }
 
-    const giftOption = getGiftOption(giftType);
     const messageText = trimmedNote || giftOption.sentLabel;
     const nextMessage: ChatMessage = {
       id: `gift-${Date.now()}`,
@@ -930,11 +1017,18 @@ function HouseWorkspace({
     } catch {
       // Ignore storage quota issues in demo mode
     }
+    emitGiftBubble();
     setDemoChatVersion((prev) => prev + 1);
   };
 
   const handleCompleteOnboarding = async (entries: CreatedOnboardingMember[]) => {
-    const nextMembers = entries.map((entry) => entry.member);
+    const createdMembers = entries.map((entry) => entry.member);
+    const createdIds = new Set(createdMembers.map((member) => member.id));
+    const sampleMembers = isDemoHouse
+      ? SAMPLE_FAMILY_MEMBERS.filter((sample) => !createdIds.has(sample.id))
+      : [];
+    const nextMembers = [...createdMembers, ...sampleMembers];
+
     let savedMembers = nextMembers;
     try {
       savedMembers = await replaceAllFamilyMembers(nextMembers);
@@ -943,13 +1037,24 @@ function HouseWorkspace({
     }
 
     const avatarEntries: Record<string, HumanAppearanceTraits> = {};
+    for (const sample of sampleMembers) {
+      if (!localHumanAvatars[sample.id]) {
+        avatarEntries[sample.id] = suggestTraitsForMember(sample);
+      }
+    }
     for (const entry of entries) {
       avatarEntries[entry.member.id] = entry.traits;
+    }
+    for (const [memberId, traits] of Object.entries(avatarEntries)) {
       try {
-        await saveHumanAvatar(entry.member.id, entry.traits);
+        await saveHumanAvatar(memberId, traits);
       } catch (err) {
         console.warn('[onboarding] avatar save failed:', err instanceof Error ? err.message : err);
       }
+    }
+
+    if (isDemoHouse && createdMembers.length > 0) {
+      setLocalDemoClaimedMemberId(createdMembers[0].id);
     }
 
     markOnboardingCompleted();
@@ -970,8 +1075,24 @@ function HouseWorkspace({
     } catch (err) {
       console.warn('[onboarding] sample seed failed:', err instanceof Error ? err.message : err);
     }
+
+    const avatarEntries: Record<string, HumanAppearanceTraits> = {};
+    for (const sample of sampleMembers) {
+      if (!localHumanAvatars[sample.id]) {
+        avatarEntries[sample.id] = suggestTraitsForMember(sample);
+      }
+    }
+    for (const [memberId, traits] of Object.entries(avatarEntries)) {
+      try {
+        await saveHumanAvatar(memberId, traits);
+      } catch (err) {
+        console.warn('[onboarding] sample avatar save failed:', err instanceof Error ? err.message : err);
+      }
+    }
+
     markOnboardingCompleted();
     setLocalFamilyMembers(sampleMembers);
+    setLocalHumanAvatars((prev) => ({ ...prev, ...avatarEntries }));
     setMembersHydrated(true);
     setActiveRoomId(LIVING_ROOM_ID);
     setActiveNavTab('home');
@@ -1026,22 +1147,31 @@ function HouseWorkspace({
 
       if (!isViewingRoomRef.current) continue;
 
+      const isGiftMessage = Boolean(msg.giftType);
       const isOwn =
-        msg.isOwnMessage !== false ||
-        (activeClaimedMemberId !== null && msg.senderMemberId === activeClaimedMemberId);
+        !isGiftMessage &&
+        (msg.isOwnMessage !== false ||
+          (activeClaimedMemberId !== null && msg.senderMemberId === activeClaimedMemberId));
       if (isOwn) continue;
 
       const isRelevantThread =
         msg.threadId === FAMILY_GROUP_ID ||
+        isGiftMessage ||
         (activeClaimedMemberId !== null && msg.threadId === activeClaimedMemberId);
       if (!isRelevantThread) continue;
 
-      const senderKey = msg.senderMemberId ?? msg.senderName ?? 'family';
+      const bubbleMemberId = isGiftMessage ? msg.threadId : (msg.senderMemberId ?? null);
+      const recipientMember = bubbleMemberId
+        ? familyMembers.find((m) => m.id === bubbleMemberId)
+        : null;
+      const senderKey = bubbleMemberId ?? msg.senderName ?? 'family';
       freshItems.push({
         id: msg.id,
         senderKey,
-        senderMemberId: msg.senderMemberId ?? null,
-        senderName: msg.senderName || 'Family',
+        senderMemberId: bubbleMemberId,
+        senderName: isGiftMessage
+          ? (recipientMember?.name ?? msg.recipientLabel ?? msg.senderName ?? 'Family')
+          : (msg.senderName || 'Family'),
         text: msg.translatedText,
         audioUrl: msg.audioUrl ?? null,
         createdAtMs: now,
@@ -1050,7 +1180,7 @@ function HouseWorkspace({
 
     if (freshItems.length > 0) {
       setSpeechBubbles((prev) => {
-        const next = [...prev];
+        const next = prev.filter((b) => !b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX));
         for (const item of freshItems) {
           const existingIndex = next.findIndex((b) => b.senderKey === item.senderKey);
           if (existingIndex >= 0) {
@@ -1062,7 +1192,7 @@ function HouseWorkspace({
         return next;
       });
     }
-  }, [syncedChatAdapter, activeClaimedMemberId]);
+  }, [syncedChatAdapter, activeClaimedMemberId, familyMembers]);
 
   const handleDismissBubble = useCallback((id: string) => {
     setSpeechBubbles((prev) => prev.filter((bubble) => bubble.id !== id));
@@ -1083,9 +1213,58 @@ function HouseWorkspace({
 
   const currentRoomCharacters: RoomCharacter[] = useMemo(() => {
     const validIds = new Set(familyMembers.map((member) => member.id));
+    let fallbackIndex = 0;
+
     return familyMembers
-      .map((member) => {
+      .map((member): RoomCharacter => {
         const rawLoc = memberLocations.find((loc) => loc.memberId === member.id);
+        const isDefaultSpot =
+          !rawLoc ||
+          (rawLoc.roomId === member.id &&
+            Math.abs(rawLoc.x - DEFAULT_CHARACTER_SPOT.x) < 0.002 &&
+            Math.abs(rawLoc.z - DEFAULT_CHARACTER_SPOT.z) < 0.002);
+        const hasExplicitLocalMove = !isSyncedAccount && Boolean(localLocationsMap[member.id]);
+        const useDemoPreset = isDemoHouse && isDefaultSpot && !hasExplicitLocalMove;
+
+        if (useDemoPreset) {
+          if (DEMO_LAPTOP_ROOM_MEMBERS.has(member.id)) {
+            return {
+              memberId: member.id,
+              name: member.name,
+              traits: humanAvatars[member.id] ?? suggestTraitsForMember(member),
+              location: {
+                memberId: member.id,
+                roomId: member.id,
+                x: DEMO_STUDY_DESK_SPOT.x,
+                z: DEMO_STUDY_DESK_SPOT.z,
+              },
+              isClaimedByMe: member.id === activeClaimedMemberId,
+              pose: DEMO_STUDY_DESK_SPOT.pose,
+              fixedYaw: DEMO_STUDY_DESK_SPOT.fixedYaw,
+            };
+          }
+
+          const preset =
+            DEMO_LIVING_ROOM_SPOTS[member.id] ??
+            DEMO_LIVING_ROOM_FALLBACK_SPOTS[
+              fallbackIndex++ % DEMO_LIVING_ROOM_FALLBACK_SPOTS.length
+            ];
+          return {
+            memberId: member.id,
+            name: member.name,
+            traits: humanAvatars[member.id] ?? suggestTraitsForMember(member),
+            location: {
+              memberId: member.id,
+              roomId: LIVING_ROOM_ID,
+              x: preset.x,
+              z: preset.z,
+            },
+            isClaimedByMe: member.id === activeClaimedMemberId,
+            pose: preset.pose,
+            fixedYaw: preset.fixedYaw,
+          };
+        }
+
         const resolvedRoomId =
           rawLoc && (rawLoc.roomId === LIVING_ROOM_ID || validIds.has(rawLoc.roomId))
             ? rawLoc.roomId
@@ -1107,11 +1286,67 @@ function HouseWorkspace({
         };
       })
       .filter((entry) => entry.location.roomId === effectiveRoomId);
-  }, [familyMembers, memberLocations, humanAvatars, activeClaimedMemberId, effectiveRoomId]);
+  }, [
+    familyMembers,
+    memberLocations,
+    isSyncedAccount,
+    localLocationsMap,
+    isDemoHouse,
+    humanAvatars,
+    activeClaimedMemberId,
+    effectiveRoomId,
+  ]);
+
+  // Rotate one short sample speech bubble at a time in the demo house (zero Sarvam API calls)
+  const sampleBubbleCursorRef = useRef(0);
+  useEffect(() => {
+    if (!isDemoHouse || !isViewingRoom || tourOpen || currentRoomCharacters.length === 0) {
+      setSpeechBubbles((prev) =>
+        prev.some((b) => b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX))
+          ? prev.filter((b) => !b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX))
+          : prev,
+      );
+      return;
+    }
+
+    const pushNextSampleBubble = () => {
+      const charIndex = sampleBubbleCursorRef.current % currentRoomCharacters.length;
+      const round = Math.floor(sampleBubbleCursorRef.current / currentRoomCharacters.length);
+      sampleBubbleCursorRef.current += 1;
+      const speaker = currentRoomCharacters[charIndex];
+      const pool = DEMO_SAMPLE_LINES[speaker.memberId] ?? DEFAULT_DEMO_SAMPLE_LINES;
+      const text = pool[round % pool.length];
+      const nextBubble: SpeechBubbleItem = {
+        id: `${DEMO_SAMPLE_BUBBLE_PREFIX}${speaker.memberId}-${Date.now()}`,
+        senderKey: speaker.memberId,
+        senderMemberId: speaker.memberId,
+        senderName: speaker.name,
+        text,
+        audioUrl: null,
+        createdAtMs: Date.now(),
+      };
+
+      setSpeechBubbles((prev) => {
+        const hasRealBubble = prev.some((b) => !b.id.startsWith(DEMO_SAMPLE_BUBBLE_PREFIX));
+        if (hasRealBubble) return prev;
+        return [nextBubble];
+      });
+    };
+
+    const initialTimer = window.setTimeout(pushNextSampleBubble, 1600);
+    const intervalId = window.setInterval(pushNextSampleBubble, 7400);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [isDemoHouse, isViewingRoom, tourOpen, effectiveRoomId, currentRoomCharacters]);
 
   if (!isSyncedAccount && !onboardingDone) {
     return (
       <OnboardingScreen
+        existingMemberIds={
+          isDemoHouse ? SAMPLE_FAMILY_MEMBERS.map((member) => member.id) : undefined
+        }
         onComplete={handleCompleteOnboarding}
         onSkip={handleSkipOnboarding}
       />
@@ -1262,6 +1497,7 @@ function HouseWorkspace({
                 <ItemCaptureScreen
                   rooms={roomSwitcherItems}
                   savedItems={combinedRoomItems}
+                  isDemo={isDemoHouse}
                   onSaveFrameMemory={handleSaveFrameMemory}
                   onPlaceItem={handlePlaceItemFromBuild}
                   onOpenRoom={navigateToRoom}

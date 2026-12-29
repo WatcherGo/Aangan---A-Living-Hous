@@ -5,25 +5,18 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HumanAppearanceTraits } from '../../types/family';
 import { clampDeltaTime } from '../sandbox/voxel/voxelMath';
 import { buildVoxelHuman, VoxelHumanRefs } from '../sandbox/voxel/voxelHumanBuilder';
-import { createVoxelResourceTracker } from '../sandbox/voxel/voxelMaterials';
+import {
+  claimSingleWebGLRenderer,
+  createVoxelResourceTracker,
+  getTargetPixelRatio,
+  isPhoneDevice,
+  isSoftwareWebGlRenderer,
+  releaseAndDisposeRenderer,
+} from '../sandbox/voxel/voxelMaterials';
 
 interface AvatarPreviewCanvasProps {
   traits: HumanAppearanceTraits;
   memberLabel?: string;
-}
-
-function detectSoftwareGl(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') as WebGL2RenderingContext | null;
-    if (!gl) return true;
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
-  } catch {
-    return true;
-  }
 }
 
 function computePreviewFov(aspect: number): number {
@@ -49,7 +42,8 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareGl();
+    const isSoftwareGl = isSoftwareWebGlRenderer();
+    const isPhone = isPhoneDevice();
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -58,22 +52,25 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
+        powerPreference: isPhone ? 'default' : 'high-performance',
       });
     } catch {
       setContextLost(true);
       return;
     }
 
+    claimSingleWebGLRenderer(renderer);
+    setContextLost(false);
+
     const initW = Math.max(container.clientWidth, 1);
     const initH = Math.max(container.clientHeight, 1);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(getTargetPixelRatio(isSoftwareGl, isPhone));
     renderer.setSize(initW, initH);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isPhone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     renderer.domElement.className =
       'w-full h-full block touch-none outline-none cursor-grab active:cursor-grabbing';
     renderer.domElement.setAttribute(
@@ -82,18 +79,31 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
     );
     container.appendChild(renderer.domElement);
 
+    let frameId = 0;
+    let disposed = false;
+    let contextPaused = false;
+
     const handleContextLost = (e: Event) => {
       e.preventDefault();
+      if (disposed) return;
+      contextPaused = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
       setContextLost(true);
     };
-    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#d4deb3');
     scene.fog = new THREE.Fog('#d4deb3', 9, 20);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    let pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const buildRoomEnv = (pmrem: THREE.PMREMGenerator) => {
+      const envScene = new RoomEnvironment();
+      const rt = pmrem.fromScene(envScene, 0.04);
+      envScene.dispose();
+      return rt;
+    };
+    let envRT = buildRoomEnv(pmremGenerator);
     scene.environment = envRT.texture;
     scene.environmentIntensity = 0.38;
 
@@ -123,7 +133,8 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
     const dirLight = new THREE.DirectionalLight('#FFE8B5', 1.85);
     dirLight.position.set(-3.2, 5.8, 4.2);
     dirLight.castShadow = !isSoftwareGl;
-    dirLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = isPhone ? 512 : 1024;
+    dirLight.shadow.mapSize.set(shadowSize, shadowSize);
     dirLight.shadow.camera.left = -2.2;
     dirLight.shadow.camera.right = 2.2;
     dirLight.shadow.camera.top = 2.6;
@@ -171,29 +182,47 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
     }
 
     const handleResize = () => {
+      if (disposed || contextPaused) return;
       const w = Math.max(container.clientWidth, 1);
       const h = Math.max(container.clientHeight, 1);
       const aspect = w / h;
       camera.aspect = aspect;
       camera.fov = computePreviewFov(aspect);
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(getTargetPixelRatio(isSoftwareGl, isPhoneDevice()));
       renderer.setSize(w, h);
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    let frameId = 0;
-    let disposed = false;
     let lastTime = performance.now();
     let elapsed = 0;
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        lastTime = performance.now();
+        if (contextPaused) {
+          const gl = renderer.getContext();
+          if (gl && !gl.isContextLost()) {
+            handleContextRestored();
+          }
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     const afterDraw = (cb: () => void) => {
+      if (disposed || contextPaused) return;
       const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || gl.isContextLost()) return;
       const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
       gl.flush();
       const poll = () => {
-        if (disposed) return;
+        if (disposed || contextPaused) {
+          if (sync && !gl.isContextLost()) gl.deleteSync(sync);
+          return;
+        }
+        if (gl.isContextLost()) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
@@ -206,7 +235,7 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
     };
 
     const tick = () => {
-      if (disposed) return;
+      if (disposed || contextPaused) return;
       const now = performance.now();
       const dt = clampDeltaTime((now - lastTime) / 1000);
       lastTime = now;
@@ -225,6 +254,37 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
       }
     };
 
+    const handleContextRestored = () => {
+      if (disposed) return;
+      const gl = renderer.getContext();
+      if (!gl || gl.isContextLost()) return;
+      try {
+        envRT.dispose();
+        pmremGenerator.dispose();
+        pmremGenerator = new THREE.PMREMGenerator(renderer);
+        envRT = buildRoomEnv(pmremGenerator);
+        scene.environment = envRT.texture;
+        renderer.setPixelRatio(getTargetPixelRatio(isSoftwareGl, isPhoneDevice()));
+        const w = Math.max(container.clientWidth, 1);
+        const h = Math.max(container.clientHeight, 1);
+        renderer.setSize(w, h);
+      } catch {
+        // Ignore PMREM restore errors
+      }
+      contextPaused = false;
+      lastTime = performance.now();
+      setContextLost(false);
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
     if (isSoftwareGl) {
       afterDraw(tick);
     } else {
@@ -236,29 +296,40 @@ export const AvatarPreviewCanvas: React.FC<AvatarPreviewCanvasProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       syncTraitsRef.current = null;
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      scene.clear();
       controls.dispose();
       tracker.disposeAll();
       envRT.dispose();
       pmremGenerator.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
+      releaseAndDisposeRenderer(renderer);
     };
-  }, []);
+  }, [memberLabel]);
 
-  if (contextLost) {
-    return (
-      <div className="w-full h-full bg-[#d4deb3] flex flex-col items-center justify-center p-4 text-center">
-        <span className="font-pixel-display text-xs text-[#1d1b18] uppercase">
-          {memberLabel || 'CHARACTER PREVIEW'}
-        </span>
-      </div>
-    );
-  }
-
-  return <div ref={mountRef} className="w-full h-full" />;
+  return (
+    <div className="w-full h-full relative overflow-hidden bg-[#d4deb3]">
+      <div ref={mountRef} className="w-full h-full" />
+      {contextLost && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-20 bg-[#d4deb3] flex flex-col items-center justify-center gap-2.5 p-4 text-center"
+        >
+          <span className="font-pixel-display text-[10px] text-[#1d1b18] uppercase leading-relaxed">
+            {memberLabel ? `${memberLabel} — WEBGL PAUSED` : '3D PREVIEW PAUSED'}
+          </span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="pixel-btn-primary min-h-[38px] px-3 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shadow-[2px_2px_0_#1d1b18] uppercase"
+          >
+            TAP TO RELOAD
+          </button>
+        </div>
+      )}
+    </div>
+  );
 };
+

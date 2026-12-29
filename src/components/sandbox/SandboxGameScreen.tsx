@@ -17,6 +17,11 @@ import {
   recordHabitEvent,
 } from '../../services/storage';
 import {
+  DailyCheckInStreak,
+  getDailyVisitStreak,
+  recordDailyVisitCheckIn,
+} from '../../services/dailyStreakStorage';
+import {
   DEFAULT_CHARACTER_SPOT,
   DEFAULT_HUMAN_TRAITS,
   FamilyMember,
@@ -39,6 +44,7 @@ import { FamilyPetModal } from '../family/FamilyPetModal';
 import {
   PixelBackIcon,
   PixelChatNavIcon,
+  PixelFlameIcon,
   PixelGearIcon,
   PixelPhoneIcon,
   PixelResetViewIcon,
@@ -211,8 +217,20 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
   const [memberWaveEvent, setMemberWaveEvent] = useState<{ memberId: string; nonce: number } | null>(null);
   const memberWaveNonceRef = useRef(0);
   const [giftNotice, setGiftNotice] = useState<string | null>(null);
+  const [viewportUnavailable, setViewportUnavailable] = useState(false);
+  const [dailyStreak, setDailyStreak] = useState<DailyCheckInStreak>(() => getDailyVisitStreak());
   const giftNoticeTimerRef = useRef<number | null>(null);
   const bubbleElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const nameElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useEffect(() => {
+    const updated = recordDailyVisitCheckIn();
+    setDailyStreak({
+      count: updated.count,
+      bestCount: updated.bestCount,
+      lastVisitDate: updated.lastVisitDate,
+    });
+  }, []);
 
   useEffect(() => {
     setZoomFocusLabel(null);
@@ -555,19 +573,26 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
           }}
           onFocusChange={setZoomFocusLabel}
           bubbleElementsRef={bubbleElementsRef}
+          nameElementsRef={nameElementsRef}
           tourPaused={tourPaused}
           tourTargetsActive={tourTargetsActive}
           onTourTargetsChange={onTourTargetsChange}
+          onViewportUnavailableChange={setViewportUnavailable}
+          isDemo={isDemo}
         />
 
         <RoomSpeechBubbles
           bubbles={speechBubbles}
+          roomCharacters={effectiveRoomCharacters}
           inRoomMemberIds={inRoomMemberIds}
           bubbleElementsRef={bubbleElementsRef}
+          nameElementsRef={nameElementsRef}
+          hideNames={(avatarPanelOpen && isMemberRoom) || viewportUnavailable}
+          hideAll={viewportUnavailable}
           onDismissBubble={onDismissBubble ?? (() => {})}
         />
 
-        {giftNotice ? (
+        {giftNotice && !viewportUnavailable ? (
           <div
             role="status"
             aria-live="polite"
@@ -578,21 +603,21 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         ) : null}
 
         {/* Minimal Floating Top Bar */}
-        <header className="absolute inset-x-0 top-0 z-20 pointer-events-none px-3 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-2">
-          <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
+        <header className="absolute inset-x-0 top-0 z-20 pointer-events-none px-2 sm:px-3 pt-[max(10px,env(safe-area-inset-top))] flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 min-w-0">
             {onBackFromPersonalRoom ? (
               <button
                 type="button"
                 onClick={onBackFromPersonalRoom}
                 aria-label="Back to family list"
                 title="Back"
-                className="pixel-btn-surface min-h-[38px] min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer shrink-0"
+                className="pixel-btn-surface min-h-[36px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer shrink-0"
               >
                 <PixelBackIcon className="w-4 h-4" />
               </button>
             ) : null}
-            <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] px-2.5 min-h-[38px] flex items-center min-w-0">
-              <h1 className="font-pixel-display text-xs sm:text-sm tracking-wider text-[#1d1b18] truncate">
+            <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] px-2 sm:px-2.5 min-h-[36px] sm:min-h-[38px] flex items-center min-w-0">
+              <h1 className="font-pixel-display text-[11px] sm:text-sm tracking-wider text-[#1d1b18] truncate">
                 {roomOwnerName
                   ? roomOwnerName.toUpperCase()
                   : activePet
@@ -602,14 +627,33 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
             </div>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                showGiftNotice(
+                  `${dailyStreak.count}-day check-in streak · Best ${dailyStreak.bestCount}`,
+                )
+              }
+              aria-label={`Daily visit streak: ${dailyStreak.count} ${
+                dailyStreak.count === 1 ? 'day' : 'days'
+              }. Best streak: ${dailyStreak.bestCount}`}
+              title={`Daily family check-in streak: ${dailyStreak.count} ${
+                dailyStreak.count === 1 ? 'day' : 'days'
+              } (Best ${dailyStreak.bestCount})`}
+              className="bg-[#fff6d0] hover:bg-[#f4e4a3] border-2 border-[#1d1b18] px-1.5 sm:px-2 min-h-[36px] sm:min-h-[38px] flex items-center gap-1 font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer whitespace-nowrap shrink-0 tabular-nums shadow-[2px_2px_0_#1d1b18] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d1b18]"
+            >
+              <PixelFlameIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>{dailyStreak.count}D</span>
+            </button>
+
             {onOpenSettings ? (
               <button
                 type="button"
                 onClick={onOpenSettings}
                 aria-label="Open settings"
                 title="Settings"
-                className="pixel-btn-surface min-h-[38px] min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
+                className="pixel-btn-surface min-h-[36px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
               >
                 <PixelGearIcon className="w-4 h-4" />
               </button>
@@ -620,7 +664,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
               onClick={() => setResetViewNonce((n) => n + 1)}
               aria-label="Reset 3D camera view"
               title="Reset View"
-              className="pixel-btn-surface min-h-[38px] min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
+              className="pixel-btn-surface min-h-[36px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center border-2 border-[#1d1b18] text-[#1d1b18] cursor-pointer"
             >
               <PixelResetViewIcon className="w-4 h-4" />
             </button>
@@ -643,7 +687,7 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                         setAvatarDraftPreview(null);
                       }
                     }}
-                    className={`min-h-[38px] px-2.5 flex items-center border-2 border-[#1d1b18] font-pixel-display text-[9px] cursor-pointer shrink-0 whitespace-nowrap ${
+                    className={`min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 flex items-center border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] cursor-pointer shrink-0 whitespace-nowrap ${
                       avatarPanelOpen
                         ? 'bg-[#1d1b18] text-[#f6f2e8]'
                         : 'pixel-btn-surface text-[#1d1b18]'
@@ -656,10 +700,12 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
                   <button
                     type="button"
                     onClick={onOpenMemberChat}
-                    className="pixel-btn-surface min-h-[38px] px-2.5 flex items-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
+                    aria-label="Open chat"
+                    title="Chat"
+                    className="pixel-btn-surface min-h-[36px] min-w-[36px] sm:min-h-[38px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 border-2 border-[#1d1b18] font-pixel-display text-[8px] sm:text-[9px] text-[#1d1b18] cursor-pointer shrink-0"
                   >
                     <PixelChatNavIcon className="w-3.5 h-3.5" />
-                    <span>CHAT</span>
+                    <span className="hidden min-[420px]:inline">CHAT</span>
                   </button>
                 ) : null}
               </>
@@ -898,7 +944,12 @@ export const SandboxGameScreen: React.FC<SandboxGameScreenProps> = ({
         !pendingItemName &&
         !avatarPanelOpen &&
         !selectedItem &&
+        !selectedMenuMember &&
         !selectedPet &&
+        !editingPet &&
+        !phoneModalOpen &&
+        !phoneEditMember &&
+        !tourPaused &&
         ((showAmmaHint && onOpenAmmaHint && !ammaHintHidden) ||
           (overdueCallTarget && !callNudgeHidden)) ? (
           <div className="absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2">

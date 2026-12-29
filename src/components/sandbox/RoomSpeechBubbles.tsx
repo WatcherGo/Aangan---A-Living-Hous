@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { RoomCharacter } from '../../types/family';
 import { PixelSpeakerOffIcon, PixelSpeakerOnIcon } from '../pixel/PixelIcons';
 
 export interface SpeechBubbleItem {
@@ -16,15 +17,23 @@ const BUBBLE_FADE_MS = 450;
 
 interface RoomSpeechBubblesProps {
   bubbles: SpeechBubbleItem[];
+  roomCharacters?: RoomCharacter[];
   inRoomMemberIds: Set<string>;
   bubbleElementsRef: React.MutableRefObject<Map<string, HTMLButtonElement>>;
+  nameElementsRef: React.MutableRefObject<Map<string, HTMLDivElement>>;
+  hideNames?: boolean;
+  hideAll?: boolean;
   onDismissBubble: (id: string) => void;
 }
 
 export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
   bubbles,
+  roomCharacters = [],
   inRoomMemberIds,
   bubbleElementsRef,
+  nameElementsRef,
+  hideNames = false,
+  hideAll = false,
   onDismissBubble,
 }) => {
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -194,12 +203,33 @@ export const RoomSpeechBubbles: React.FC<RoomSpeechBubblesProps> = ({
   const latestOffRoom =
     offRoomBubbles.length > 0 ? offRoomBubbles[offRoomBubbles.length - 1] : null;
 
-  if (inRoomBubbles.length === 0 && !latestOffRoom) {
+  const hasVisibleNames = !hideAll && !hideNames && roomCharacters.length > 0;
+  if (hideAll || (!hasVisibleNames && inRoomBubbles.length === 0 && !latestOffRoom)) {
     return null;
   }
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+      {/* Floating character name labels anchored imperatively above each person */}
+      {hasVisibleNames
+        ? roomCharacters.map((char) => (
+            <div
+              key={`name-${char.memberId}`}
+              ref={(el) => {
+                if (el) {
+                  nameElementsRef.current.set(char.memberId, el);
+                } else {
+                  nameElementsRef.current.delete(char.memberId);
+                }
+              }}
+              className="pointer-events-none absolute top-0 left-0 bg-[#f6f2e8]/95 text-[#1d1b18] border-2 border-[#1d1b18] shadow-[2px_2px_0_0_#1d1b18] px-1.5 py-[3px] font-pixel-display text-[8px] sm:text-[9px] leading-none uppercase whitespace-nowrap max-w-[96px] sm:max-w-[128px] truncate select-none"
+              style={{ visibility: 'hidden' }}
+            >
+              {char.name}
+            </div>
+          ))
+        : null}
+
       {/* In-room bubbles anchored imperatively above each sender */}
       {inRoomBubbles.map((bubble) => {
         const isPlaying = playingId === bubble.id;

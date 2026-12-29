@@ -7,9 +7,13 @@ import {
   PendingItemPlacement,
   PlacedRoomItem,
 } from '../../types/itemCapture';
+import {
+  DEMO_ALBUM_ENTRIES,
+  DemoAlbumEntry,
+} from '../../utils/demoMemories';
 import { cropImageManual } from '../../utils/itemMask';
 import { BgRemovalProgress, removeBackgroundLocal } from '../../utils/localBgRemoval';
-import { PixelPosterIcon, PixelTrashIcon } from '../pixel/PixelIcons';
+import { PixelCloseIcon, PixelPosterIcon, PixelTrashIcon } from '../pixel/PixelIcons';
 import { ItemCropCanvas } from './ItemCropCanvas';
 import { ItemPhotoDropzone } from './ItemPhotoDropzone';
 import { LoadedItemPhoto, loadItemPhotoFile } from './loadPhotoFile';
@@ -28,6 +32,7 @@ const DEFAULT_CROP: CropRect = { x: 0.12, y: 0.12, width: 0.76, height: 0.76 };
 interface ItemCaptureScreenProps {
   rooms: BuildRoomOption[];
   savedItems: PlacedRoomItem[];
+  isDemo?: boolean;
   onSaveFrameMemory?: (input: {
     roomId: string;
     slotId: FrameSlotId;
@@ -42,6 +47,7 @@ interface ItemCaptureScreenProps {
 export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
   rooms,
   savedItems,
+  isDemo = false,
   onSaveFrameMemory,
   onPlaceItem,
   onOpenRoom,
@@ -49,6 +55,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
 }) => {
   const { t } = useI18n();
   const [photo, setPhoto] = useState<LoadedItemPhoto | null>(null);
+  const [selectedAlbumEntry, setSelectedAlbumEntry] = useState<DemoAlbumEntry | null>(null);
   const [loadingPhoto, setLoadingPhoto] = useState(false);
   const [memoryKind, setMemoryKind] = useState<MemoryDestinationKind | null>(null);
   const [selectedFrameSlot, setSelectedFrameSlot] = useState<FrameSlotId>('frame_left');
@@ -767,6 +774,47 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
         </div>
       )}
 
+      {/* Demo House Family Photo Album */}
+      {isDemo ? (
+        <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-pixel-display text-[9px] text-[#1d1b18] uppercase">
+              FAMILY ALBUM ({DEMO_ALBUM_ENTRIES.length})
+            </span>
+            <span className="bg-[#d4deb3] border border-[#1d1b18] px-1.5 py-0.5 font-pixel-display text-[7px] text-[#1e2819] uppercase">
+              BUILT-IN DEMO
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {DEMO_ALBUM_ENTRIES.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => setSelectedAlbumEntry(entry)}
+                className="bg-white border-2 border-[#1d1b18] p-1.5 flex flex-col gap-1.5 text-left cursor-pointer hover:bg-[#eae4d3] transition-colors"
+              >
+                <div className="w-full aspect-[4/3] border border-[#1d1b18] bg-[#eae4d3] overflow-hidden">
+                  <img
+                    src={entry.imageUrl}
+                    alt={entry.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="font-pixel-display text-[6px] text-[#575045] uppercase truncate">
+                    {entry.themeLabel} · {entry.creatorName}
+                  </span>
+                  <span className="font-pixel-body text-base leading-tight text-[#1d1b18] truncate">
+                    {entry.title}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {/* Saved Memories & Kept Floor Items List */}
       {savedItems.length > 0 ? (
         <div className="bg-[#f6f2e8] border-2 border-[#1d1b18] p-2.5 flex flex-col gap-2 shrink-0">
@@ -785,6 +833,7 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                   <img
                     src={item.pngDataUrl}
                     alt={item.name}
+                    referrerPolicy="no-referrer"
                     className="max-w-full max-h-full object-contain"
                   />
                 </div>
@@ -815,6 +864,77 @@ export const ItemCaptureScreen: React.FC<ItemCaptureScreenProps> = ({
                 ) : null}
               </div>
             ))}
+          </div>
+        </div>
+      ) : null}
+
+      {selectedAlbumEntry ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedAlbumEntry.title}
+          onClick={() => setSelectedAlbumEntry(null)}
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-[380px] bg-[#f6f2e8] border-2 border-[#1d1b18] shadow-[4px_4px_0_#1d1b18] p-3 flex flex-col gap-2.5"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#1d1b18] pb-1.5">
+              <div className="min-w-0">
+                <span className="font-pixel-display text-[7px] text-[#575045] uppercase block">
+                  {selectedAlbumEntry.themeLabel} · {selectedAlbumEntry.creatorName}
+                </span>
+                <h3 className="font-pixel-display text-[10px] text-[#1d1b18] uppercase truncate mt-0.5">
+                  {selectedAlbumEntry.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAlbumEntry(null)}
+                aria-label="Close album memory"
+                className="pixel-btn-surface min-h-[28px] min-w-[28px] flex items-center justify-center border border-[#1d1b18] text-[#1d1b18] cursor-pointer shrink-0"
+              >
+                <PixelCloseIcon className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="bg-[#5a3a24] border-2 border-[#1d1b18] p-1.5">
+              <div className="bg-[#eae4d3] border border-[#1d1b18] aspect-[4/3] overflow-hidden">
+                <img
+                  src={selectedAlbumEntry.imageUrl}
+                  alt={selectedAlbumEntry.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+
+            <p className="bg-white border border-[#1d1b18] p-2 font-pixel-body text-lg leading-snug text-[#1d1b18]">
+              {selectedAlbumEntry.caption}
+            </p>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedAlbumEntry(null)}
+                className="pixel-btn-surface min-h-[34px] px-3 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer"
+              >
+                {t('common.back')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetRoom = selectedAlbumEntry.targetRoomId;
+                  const targetItem = selectedAlbumEntry.targetItemId;
+                  setSelectedAlbumEntry(null);
+                  onOpenRoom(targetRoom, targetItem);
+                }}
+                className="pixel-btn-primary min-h-[34px] px-3 font-pixel-display text-[8px] text-[#1d1b18] cursor-pointer"
+              >
+                {t('memory.view')} IN ROOM
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

@@ -344,6 +344,7 @@ export interface MultiPetSimContext {
   habitHistory: PetHabitHistory | null;
   cameraPosition: THREE.Vector3;
   selectedPetId: string | null;
+  humanObstacles?: readonly { x: number; z: number }[];
 }
 
 export interface MultiPetSimController {
@@ -668,8 +669,12 @@ export function createMultiPetSimulation(opts: {
     }
   };
 
-  const pickSafeWanderPoint = (actor: PetActor, rugVisible: boolean) => {
-    for (let attempt = 0; attempt < 6; attempt++) {
+  const pickSafeWanderPoint = (
+    actor: PetActor,
+    rugVisible: boolean,
+    humanObstacles?: readonly { x: number; z: number }[],
+  ) => {
+    for (let attempt = 0; attempt < 8; attempt++) {
       const candidate = clampToOpenFloor(
         (Math.random() - 0.5) * 4.2,
         (Math.random() - 0.5) * 4.2,
@@ -689,7 +694,15 @@ export function createMultiPetSimulation(opts: {
           break;
         }
       }
-      if (!tooClose || attempt === 5) {
+      if (!tooClose && humanObstacles) {
+        for (const h of humanObstacles) {
+          if (Math.hypot(candidate.x - h.x, candidate.z - h.z) < 0.9) {
+            tooClose = true;
+            break;
+          }
+        }
+      }
+      if (!tooClose || attempt === 7) {
         return {
           x: candidate.x,
           y: getFloorHeightAt(candidate.x, candidate.z, rugVisible),
@@ -753,7 +766,7 @@ export function createMultiPetSimulation(opts: {
     }
 
     if (decision.preferredIdleHabit === 'wander' || Math.random() < 0.65) {
-      const dest = pickSafeWanderPoint(actor, ctx.rugVisible);
+      const dest = pickSafeWanderPoint(actor, ctx.rugVisible, ctx.humanObstacles);
       actor.targetPos.set(dest.x, dest.y, dest.z);
       actor.walkSubPhase = 'wander';
       transitionTo(actor, 'walking', 4.4);
@@ -793,7 +806,9 @@ export function createMultiPetSimulation(opts: {
     return false;
   };
 
-  const applyPairwiseSeparation = () => {
+  const applyPairwiseSeparation = (
+    humanObstacles?: readonly { x: number; z: number }[],
+  ) => {
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < pool.length; i++) {
         const a = pool[i];
@@ -852,6 +867,26 @@ export function createMultiPetSimulation(opts: {
           a.pos.z = nextA.z;
           b.pos.x = nextB.x;
           b.pos.z = nextB.z;
+        }
+
+        if (humanObstacles && humanObstacles.length > 0) {
+          for (const h of humanObstacles) {
+            const dx = a.pos.x - h.x;
+            const dz = a.pos.z - h.z;
+            const dist = Math.hypot(dx, dz);
+            const minHumanDist = 0.78;
+            if (dist >= minHumanDist) continue;
+            const overlap = minHumanDist - dist;
+            const nx = dist > 0.001 ? dx / dist : 0.707;
+            const nz = dist > 0.001 ? dz / dist : 0.707;
+            const pushed = clampToOpenFloor(
+              a.pos.x + nx * overlap,
+              a.pos.z + nz * overlap,
+              isLivingRoom,
+            );
+            a.pos.x = pushed.x;
+            a.pos.z = pushed.z;
+          }
         }
       }
     }
@@ -1416,8 +1451,8 @@ export function createMultiPetSimulation(opts: {
       actor.rig.jawPivot.rotation.x = actor.jawAngle;
     }
 
-    // 2. Pairwise separation so pets stay apart
-    applyPairwiseSeparation();
+    // 2. Pairwise separation so pets stay apart from each other and floor humans
+    applyPairwiseSeparation(ctx.humanObstacles);
 
     // 3. Final ground height, yaw damping, dust puff, and selection ring
     for (const actor of pool) {

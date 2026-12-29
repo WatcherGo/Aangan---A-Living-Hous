@@ -342,6 +342,10 @@ export function buildLivingRoomDetails(
   addBlock(coffeeTable, 0.065, 0.055, 0.065, -0.11, 0.345, 0.04, ivoryCeramic);
   addBlock(coffeeTable, 0.075, 0.028, 0.19, 0.22, 0.306, 0.02, slateMat);
   addBlock(coffeeTable, 0.045, 0.012, 0.045, 0.22, 0.324, -0.03, fabricTerracotta, false, false);
+  // Clothbound family photo album tucked neatly on the lower coffee table shelf
+  addBlock(coffeeTable, 0.24, 0.038, 0.18, -0.06, 0.132, 0, fabricTerracotta);
+  addBlock(coffeeTable, 0.244, 0.04, 0.03, -0.06, 0.132, 0.082, fabricMustard, false, false);
+  addBlock(coffeeTable, 0.14, 0.008, 0.1, -0.06, 0.153, -0.01, creamMat, false, false);
   roomGroup.add(coffeeTable);
 
   // Wall-mounted wooden coat/hall rack above the sofa

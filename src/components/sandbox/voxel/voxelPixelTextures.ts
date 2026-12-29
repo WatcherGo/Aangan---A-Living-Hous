@@ -38,11 +38,18 @@ function makeNearestTexture(
   return tracker.trackTexture(texture);
 }
 
+const pixelTexturesByTracker = new WeakMap<VoxelResourceTracker, VoxelPixelTextureSet>();
+
 /**
  * Generates high-contrast neutral tint CanvasTextures with NearestFilter so every
  * voxel keeps crisp razor-sharp pixel surface detail while honoring live theme colors.
+ * Cached per tracker so room furniture and pets share the same GPU textures.
  */
 export function createVoxelPixelTextures(tracker: VoxelResourceTracker): VoxelPixelTextureSet {
+  const cached = pixelTexturesByTracker.get(tracker);
+  if (cached) {
+    return cached;
+  }
   // 16x16 subtle fur tuft & dither grain (bright neutral so live coat colors stay vivid)
   const furCoat = makeNearestTexture(tracker, 16, (ctx, size) => {
     ctx.fillStyle = '#FAFAFA';
@@ -178,7 +185,7 @@ export function createVoxelPixelTextures(tracker: VoxelResourceTracker): VoxelPi
     }
   });
 
-  return {
+  const result: VoxelPixelTextureSet = {
     furCoat,
     woodGrain,
     wallPlaster,
@@ -186,4 +193,6 @@ export function createVoxelPixelTextures(tracker: VoxelResourceTracker): VoxelPi
     terracotta,
     foliage,
   };
+  pixelTexturesByTracker.set(tracker, result);
+  return result;
 }

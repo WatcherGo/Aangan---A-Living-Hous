@@ -311,21 +311,33 @@ export const ItemStoryPanel: React.FC<ItemStoryPanelProps> = ({
         </button>
       </div>
 
-      <div className="bg-white border border-[#1d1b18] px-2 py-1.5 max-h-[88px] overflow-y-auto">
-        {hasStory ? (
-          <p className="font-pixel-body text-base leading-snug text-[#1d1b18] break-words">
-            {item.story?.transcript}
-          </p>
-        ) : (
-          <p className="font-pixel-body text-base leading-snug text-[#575045]">
-            {t('story.noStory')}
-          </p>
-        )}
-        {translatedText ? (
-          <p className="font-pixel-body text-base leading-snug text-[#2f5d50] border-t border-[#d5cdba] mt-1 pt-1 break-words">
-            {translatedText}
-          </p>
+      <div className="flex items-start gap-2">
+        {item.pngDataUrl ? (
+          <div className="w-[84px] h-[64px] shrink-0 bg-[#eae4d3] border-2 border-[#1d1b18] p-0.5 flex items-center justify-center overflow-hidden">
+            <img
+              src={item.pngDataUrl}
+              alt={item.name}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-contain"
+            />
+          </div>
         ) : null}
+        <div className="flex-1 min-w-0 bg-white border border-[#1d1b18] px-2 py-1.5 max-h-[88px] overflow-y-auto">
+          {hasStory ? (
+            <p className="font-pixel-body text-base leading-snug text-[#1d1b18] break-words">
+              {item.story?.transcript}
+            </p>
+          ) : (
+            <p className="font-pixel-body text-base leading-snug text-[#575045]">
+              {t('story.noStory')}
+            </p>
+          )}
+          {translatedText ? (
+            <p className="font-pixel-body text-base leading-snug text-[#2f5d50] border-t border-[#d5cdba] mt-1 pt-1 break-words">
+              {translatedText}
+            </p>
+          ) : null}
+        </div>
       </div>
 
       {errorMessage ? (

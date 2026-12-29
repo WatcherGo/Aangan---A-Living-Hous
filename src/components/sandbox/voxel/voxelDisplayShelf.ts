@@ -7,6 +7,7 @@ export interface DisplayShelfSlot {
   key: string;
   hitBox: THREE.Mesh;
   highlight: THREE.Mesh;
+  fillerModel: THREE.Group;
   worldPos: THREE.Vector3;
 }
 
@@ -15,6 +16,11 @@ export interface RoomDisplayShelfRefs {
   shelfHitBox: THREE.Mesh;
   slots: DisplayShelfSlot[];
   setPlacementHighlight: (active: boolean, occupiedKeys: Set<string>) => void;
+  setEmptySlotFillers: (
+    showFillers: boolean,
+    occupiedKeys: Set<string>,
+    occupiedSlotIds?: Set<string>,
+  ) => void;
 }
 
 export function makeShelfSlotKey(x: number, y: number, z: number): string {
@@ -70,6 +76,24 @@ export function buildRoomDisplayShelf(params: {
   const backPanelMat = tracker.makeMat('#4E3524', { roughness: 0.95, map: pxTex.woodGrain });
   const trimLightMat = tracker.makeMat('#B08358', { roughness: 0.84, map: pxTex.woodGrain });
   const brassMat = tracker.makeMat('#D4A93E', { roughness: 0.38 });
+
+  // Materials matching existing room voxel objects for empty cubby fillers
+  const terracottaMat = tracker.makeMat('#B85D3B', { roughness: 0.88, map: pxTex.terracotta });
+  const soilMat = tracker.makeMat('#473121', { roughness: 0.96, map: pxTex.terracotta });
+  const leafBrightMat = tracker.makeMat('#68A84C', { roughness: 0.88, map: pxTex.foliage });
+  const leafDarkMat = tracker.makeMat('#3F753B', { roughness: 0.9, map: pxTex.foliage });
+  const ivoryCeramicMat = tracker.makeMat('#EFEAE0', { roughness: 0.42 });
+  const sageCeramicMat = tracker.makeMat('#7EA289', { roughness: 0.42 });
+  const bookRedMat = tracker.makeMat('#B93524', { roughness: 0.9 });
+  const bookTealMat = tracker.makeMat('#4C8385', { roughness: 0.9 });
+  const bookGoldMat = tracker.makeMat('#D7A43F', { roughness: 0.9 });
+  const slateMat = tracker.makeMat('#3A3733', { roughness: 0.86 });
+  const chaiMat = tracker.makeMat('#7B4E2D', { roughness: 0.72 });
+  const dialAmberMat = tracker.makeMat('#FFCE7A', {
+    roughness: 0.45,
+    emissive: '#FFAA3B',
+    emissiveIntensity: 0.35,
+  });
 
   const highlightMat = tracker.makeMat('#F4B41B', {
     roughness: 0.6,
@@ -127,6 +151,75 @@ export function buildRoomDisplayShelf(params: {
   // Subtle brass nameplates on front corners of plinth
   addBlock(shelfGroup, 0.14, 0.024, 0.016, 0, 0.04, totalD / 2 + 0.032, brassMat, false, false);
 
+  const buildCubbyObjectModel = (slotIndex: number): THREE.Group => {
+    const model = new THREE.Group();
+    const kind = slotIndex % 9;
+    if (kind === 0) {
+      // Upright hardcover books + wooden bookend
+      addBlock(model, 0.06, 0.24, 0.18, -0.09, 0.12, 0, bookTealMat);
+      addBlock(model, 0.055, 0.28, 0.18, -0.025, 0.14, 0, bookRedMat);
+      addBlock(model, 0.055, 0.22, 0.18, 0.035, 0.11, 0, bookGoldMat);
+      addBlock(model, 0.035, 0.16, 0.16, 0.09, 0.08, 0, walnutMat);
+    } else if (kind === 1) {
+      // Terracotta mini cactus pot with flower
+      addBlock(model, 0.17, 0.13, 0.17, 0, 0.065, 0, terracottaMat);
+      addBlock(model, 0.2, 0.04, 0.2, 0, 0.14, 0, terracottaMat);
+      addBlock(model, 0.14, 0.03, 0.14, 0, 0.16, 0, soilMat);
+      addBlock(model, 0.095, 0.19, 0.095, 0, 0.25, 0, leafDarkMat);
+      addBlock(model, 0.065, 0.08, 0.065, 0.07, 0.26, 0, leafBrightMat);
+      addBlock(model, 0.055, 0.045, 0.055, 0, 0.36, 0, bookGoldMat);
+    } else if (kind === 2) {
+      // Miniature vintage walnut table radio
+      addBlock(model, 0.29, 0.17, 0.15, 0, 0.085, 0, walnutMat);
+      addBlock(model, 0.26, 0.13, 0.022, 0, 0.085, 0.072, shelfBoardMat, false, true);
+      for (let i = 0; i < 3; i++) {
+        addBlock(model, 0.12, 0.015, 0.014, -0.05, 0.055 + i * 0.03, 0.086, slateMat, false, false);
+      }
+      addBlock(model, 0.08, 0.036, 0.014, 0.07, 0.11, 0.086, dialAmberMat, false, false);
+      addBlock(model, 0.028, 0.028, 0.022, 0.07, 0.055, 0.09, brassMat, false, false);
+    } else if (kind === 3) {
+      // Ivory ceramic vase with leafy sprig
+      addBlock(model, 0.16, 0.2, 0.16, 0, 0.1, 0, ivoryCeramicMat);
+      addBlock(model, 0.11, 0.07, 0.11, 0, 0.225, 0, ivoryCeramicMat);
+      addBlock(model, 0.13, 0.03, 0.13, 0, 0.265, 0, sageCeramicMat);
+      addBlock(model, 0.05, 0.14, 0.05, 0, 0.33, 0, leafDarkMat, false, false);
+      addBlock(model, 0.1, 0.06, 0.05, -0.05, 0.35, 0.02, leafBrightMat, false, false);
+    } else if (kind === 4) {
+      // Ceramic masala chai mug & saucer
+      addBlock(model, 0.22, 0.026, 0.22, 0, 0.013, 0, ivoryCeramicMat);
+      addBlock(model, 0.14, 0.15, 0.14, 0, 0.095, 0, sageCeramicMat);
+      addBlock(model, 0.035, 0.085, 0.045, 0.085, 0.095, 0, sageCeramicMat);
+      addBlock(model, 0.1, 0.02, 0.1, 0, 0.172, 0, chaiMat, false, false);
+    } else if (kind === 5) {
+      // Stacked books topped with brass diya/candle
+      addBlock(model, 0.26, 0.055, 0.2, 0, 0.028, 0, bookTealMat);
+      addBlock(model, 0.22, 0.045, 0.18, 0.01, 0.078, 0, ivoryCeramicMat);
+      addBlock(model, 0.1, 0.08, 0.1, 0, 0.14, 0, brassMat);
+      addBlock(model, 0.032, 0.05, 0.032, 0, 0.2, 0, dialAmberMat, false, false);
+    } else if (kind === 6) {
+      // Potted courtyard fern planter
+      addBlock(model, 0.18, 0.14, 0.18, 0, 0.07, 0, terracottaMat);
+      addBlock(model, 0.14, 0.03, 0.14, 0, 0.145, 0, soilMat);
+      addBlock(model, 0.24, 0.06, 0.07, 0, 0.2, 0, leafBrightMat);
+      addBlock(model, 0.07, 0.06, 0.24, 0, 0.22, 0, leafDarkMat);
+      addBlock(model, 0.12, 0.12, 0.12, 0, 0.25, 0, leafBrightMat);
+    } else if (kind === 7) {
+      // Small wooden serving tray + ceramic bowl & spice jar
+      addBlock(model, 0.3, 0.026, 0.22, 0, 0.013, 0, walnutMat);
+      addBlock(model, 0.12, 0.09, 0.12, -0.06, 0.07, 0, sageCeramicMat);
+      addBlock(model, 0.09, 0.13, 0.09, 0.07, 0.09, -0.02, ivoryCeramicMat);
+      addBlock(model, 0.1, 0.03, 0.1, 0.07, 0.165, -0.02, terracottaMat);
+    } else {
+      // Wooden keepsake desk clock with brass rim
+      addBlock(model, 0.24, 0.24, 0.09, 0, 0.12, 0, walnutMat);
+      addBlock(model, 0.19, 0.19, 0.098, 0, 0.12, 0.004, brassMat, false, true);
+      addBlock(model, 0.15, 0.15, 0.104, 0, 0.12, 0.007, ivoryCeramicMat, false, true);
+      addBlock(model, 0.02, 0.065, 0.012, 0, 0.145, 0.062, slateMat, false, false);
+      addBlock(model, 0.05, 0.018, 0.012, 0.025, 0.12, 0.064, bookRedMat, false, false);
+    }
+    return model;
+  };
+
   // Build 9 interactive display slots (row 0 = bottom, row 2 = top)
   const slotHitGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.49, 0.52, 0.44));
   const highlightGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.44, 0.032, 0.36));
@@ -149,11 +242,17 @@ export function buildRoomDisplayShelf(params: {
       highlight.visible = false;
       shelfGroup.add(highlight);
 
+      const fillerModel = buildCubbyObjectModel(row * 3 + col);
+      fillerModel.position.set(localX, localTopY, SLOT_LOCAL_Z);
+      fillerModel.visible = false;
+      shelfGroup.add(fillerModel);
+
       slots.push({
         id: `shelf_${row}_${col}`,
         key: makeShelfSlotKey(worldX, worldY, worldZ),
         hitBox,
         highlight,
+        fillerModel,
         worldPos: new THREE.Vector3(worldX, worldY, worldZ),
       });
     }
@@ -162,6 +261,18 @@ export function buildRoomDisplayShelf(params: {
   const setPlacementHighlight = (active: boolean, occupiedKeys: Set<string>) => {
     for (const slot of slots) {
       slot.highlight.visible = active && !occupiedKeys.has(slot.key);
+    }
+  };
+
+  const setEmptySlotFillers = (
+    showFillers: boolean,
+    occupiedKeys: Set<string>,
+    occupiedSlotIds?: Set<string>,
+  ) => {
+    for (const slot of slots) {
+      const isOccupied =
+        occupiedKeys.has(slot.key) || Boolean(occupiedSlotIds?.has(slot.id));
+      slot.fillerModel.visible = showFillers && !isOccupied;
     }
   };
 
@@ -174,5 +285,11 @@ export function buildRoomDisplayShelf(params: {
 
   roomGroup.add(shelfGroup);
 
-  return { shelfGroup, shelfHitBox, slots, setPlacementHighlight };
+  return {
+    shelfGroup,
+    shelfHitBox,
+    slots,
+    setPlacementHighlight,
+    setEmptySlotFillers,
+  };
 }

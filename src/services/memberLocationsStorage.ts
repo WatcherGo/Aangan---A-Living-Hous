@@ -151,18 +151,33 @@ export function deleteLocalMemberLocation(memberId: string): StoredLocationsMap 
   return next;
 }
 
+export function setLocalDemoClaimedMemberId(memberId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = getScopedName(DEMO_CLAIMED_KEY_BASE);
+    if (memberId && memberId.trim()) {
+      window.localStorage.setItem(key, memberId.trim().slice(0, 48));
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getLocalDemoClaimedMemberId(members: FamilyMember[]): string | null {
   if (members.length === 0) return null;
-  if (typeof window === 'undefined') return members[0].id;
+  const preferredDefault =
+    members.find((m) => m.id === 'aarav')?.id ?? members[0].id;
+  if (typeof window === 'undefined') return preferredDefault;
   try {
     const saved = window.localStorage.getItem(getScopedName(DEMO_CLAIMED_KEY_BASE));
     if (saved && members.some((m) => m.id === saved)) {
       return saved;
     }
-    const fallback = members[0].id;
-    window.localStorage.setItem(getScopedName(DEMO_CLAIMED_KEY_BASE), fallback);
-    return fallback;
+    window.localStorage.setItem(getScopedName(DEMO_CLAIMED_KEY_BASE), preferredDefault);
+    return preferredDefault;
   } catch {
-    return members[0].id;
+    return preferredDefault;
   }
 }

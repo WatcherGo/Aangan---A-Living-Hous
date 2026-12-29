@@ -244,10 +244,14 @@ export interface MemberLocation {
   z: number;
 }
 
+export type CharacterPose = 'stand' | 'sit_chair' | 'sit_floor' | 'work_laptop';
+
 export interface RoomCharacter {
   memberId: string;
   name: string;
   traits: HumanAppearanceTraits;
   location: MemberLocation;
   isClaimedByMe: boolean;
+  pose?: CharacterPose;
+  fixedYaw?: number;
 }
